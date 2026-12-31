@@ -20,6 +20,7 @@ public final class NpcManager {
 
     private final MurderPlugin plugin;
     private final Map<Integer, MurderNpc> npcs = new LinkedHashMap<>();
+    private final java.util.Map<Integer, ConfigurationSection> waiting = new java.util.LinkedHashMap<>();
     private final Map<Integer, Hologram> holograms = new LinkedHashMap<>();
     private final SkinCache skins;
     private int nextId = 1;
@@ -45,6 +46,7 @@ public final class NpcManager {
     public void load() {
         despawnAll();
         npcs.clear();
+        waiting.clear();
         ConfigurationSection root = plugin.configs().npcs();
         nextId = Math.max(1, root.getInt("next-id", 1));
         ConfigurationSection section = root.getConfigurationSection("npcs");
@@ -62,8 +64,24 @@ public final class NpcManager {
             if (npc != null) {
                 npcs.put(id, npc);
                 nextId = Math.max(nextId, id + 1);
+            } else {
+                waiting.put(id, section.getConfigurationSection(key));
+                nextId = Math.max(nextId, id + 1);
             }
         }
+    }
+
+    // NPCs in Welten, die erst nach dem Plugin geladen werden
+    public void resolve() {
+        waiting.entrySet().removeIf(entry -> {
+            MurderNpc npc = MurderNpc.load(entry.getKey(), entry.getValue());
+            if (npc == null) {
+                return false;
+            }
+            npcs.put(npc.id(), npc);
+            spawn(npc);
+            return true;
+        });
     }
 
     public void save() {
@@ -74,6 +92,7 @@ public final class NpcManager {
         for (MurderNpc npc : npcs.values()) {
             npc.save(section.createSection(String.valueOf(npc.id())));
         }
+        waiting.forEach((id, old) -> section.createSection(String.valueOf(id), old.getValues(false)));
         plugin.configs().save("npcs.yml");
     }
 
@@ -116,7 +135,21 @@ public final class NpcManager {
         } catch (Throwable throwable) {
             plugin.getLogger().warning("NPC #" + npc.id() + " could not be spawned: " + throwable.getMessage());
         }
+        applyDefaultSkin(npc, provider);
         updateHologram(npc);
+    }
+
+    private void applyDefaultSkin(MurderNpc npc, NpcProvider provider) {
+        String name = plugin.settings().getString(null, "npcs.default-skin", "MHF_Steve");
+        if (npc.ownSkin() || name.isBlank()) {
+            return;
+        }
+        skins.byName(name, skin -> {
+            if (skin != null && !npc.ownSkin() && npcs.get(npc.id()) == npc) {
+                npc.fallbackSkin(skin);
+                provider.setSkin(npc);
+            }
+        });
     }
 
     public void despawn(MurderNpc npc) {

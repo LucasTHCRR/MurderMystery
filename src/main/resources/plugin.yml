@@ -4,7 +4,7 @@ main: dev.paperstream.murder.MurderPlugin
 api-version: '1.21'
 author: LucasTHCR
 website: dc.gg/paperstream
-description: Traditional Murder Mystery (Innocent / Detective / Murderer)
+description: Murder Mystery with Classic, Double Up, Infection and Assassins
 folia-supported: false
 
 softdepend:
@@ -13,6 +13,7 @@ softdepend:
   - Vault
   - AdvancedReplay
   - WorldEdit
+  - WorldGuard
   - FancyNpcs
   - ZNPCsPlus
   - CorpseReborn

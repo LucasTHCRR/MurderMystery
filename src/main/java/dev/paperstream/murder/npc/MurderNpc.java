@@ -52,6 +52,7 @@ public final class MurderNpc {
     private String arena;
     private String name = "";
     private Skin skin = Skin.empty();
+    private Skin fallbackSkin = Skin.empty();
     private Location location;
     private Pose pose = Pose.STANDING;
     private boolean lookAtPlayers = true;
@@ -156,8 +157,16 @@ public final class MurderNpc {
         this.name = name;
     }
 
+    public boolean ownSkin() {
+        return skin.valid() || skin.owner() != null;
+    }
+
+    public void fallbackSkin(Skin fallbackSkin) {
+        this.fallbackSkin = fallbackSkin;
+    }
+
     public Skin skin() {
-        return skin;
+        return ownSkin() ? skin : fallbackSkin;
     }
 
     public void skin(Skin skin) {

@@ -5,7 +5,7 @@
 #  Actions: OPEN:<menu>, CLOSE, BUY:<id>, EQUIP:<id>,
 #           JOIN:<arena>, VOTE:<arena>, COMMAND:<command>, NONE
 # ============================================================
-config-version: 1
+version: 1
 
 shop:
   title: "&8Murder &cCosmetics"

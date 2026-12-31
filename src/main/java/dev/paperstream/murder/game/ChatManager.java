@@ -116,8 +116,13 @@ public final class ChatManager implements Listener {
         event.setCancelled(true);
         GamePlayer sender = arena.participant(player.getUniqueId());
         boolean dead = sender != null && (!sender.alive() || sender.spectator());
-        boolean separate = settings.getBoolean(arena, "chat.dead-separate", true);
+        boolean guest = sender == null || sender.spectator();
+        boolean separate = settings.getBoolean(arena, guest ? "spectator.separate-chat" : "chat.dead-separate", true);
         String displayName = plugin.nametags().chatName(arena, sender, player);
+        if (displayName.equals(player.getName()) && settings.getBoolean(arena, "chat.use-rank-prefixes", false)) {
+            String prefix = plugin.economy().rankPrefix(player);
+            displayName = prefix.isEmpty() ? Text.legacy(player.displayName()) : prefix + displayName;
+        }
         String formatKey = dead ? "chat.spectator-format" : "chat.format";
         String format = settings.getString(arena, formatKey,
                 dead ? "&8[Dead] &7%player%&8: &f%message%" : "&7%player%&8: &f%message%");

@@ -67,11 +67,26 @@ public final class CitizensNpcProvider implements NpcProvider {
             if (entity != null) {
                 entityToNpc.put(entity.getUniqueId(), npc.id());
             }
+            setCollidable(citizen, entity);
             setEquipment(npc);
             return true;
         } catch (Throwable throwable) {
             plugin.getLogger().warning("Citizens NPC could not be created: " + throwable.getMessage());
             return false;
+        }
+    }
+
+    private void setCollidable(Object citizen, Entity entity) {
+        boolean collidable = plugin.settings().getBoolean(null, "npcs.collidable", false);
+        if (entity instanceof org.bukkit.entity.LivingEntity living) {
+            living.setCollidable(collidable);
+        }
+        try {
+            Object data = citizen.getClass().getMethod("data").invoke(citizen);
+            Class.forName("net.citizensnpcs.api.npc.MetadataStore", true, apiClass.getClassLoader())
+                    .getMethod("set", String.class, Object.class).invoke(data, "collidable", collidable);
+        } catch (ReflectiveOperationException exception) {
+            plugin.getLogger().fine("Citizens collision could not be set: " + exception);
         }
     }
 

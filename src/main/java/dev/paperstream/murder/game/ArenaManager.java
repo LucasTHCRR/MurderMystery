@@ -1,7 +1,7 @@
 package dev.paperstream.murder.game;
 
 import dev.paperstream.murder.MurderPlugin;
-import dev.paperstream.murder.util.Locations;
+import dev.paperstream.murder.util.PendingLocations;
 import org.bukkit.Location;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
@@ -18,6 +18,7 @@ public final class ArenaManager {
 
     private final MurderPlugin plugin;
     private final Map<String, Arena> arenas = new LinkedHashMap<>();
+    private final PendingLocations pending = new PendingLocations();
     private Location globalLobby;
     private Location exit;
 
@@ -27,9 +28,10 @@ public final class ArenaManager {
 
     public void load() {
         arenas.clear();
+        pending.clear();
         ConfigurationSection root = plugin.configs().arenas();
-        globalLobby = Locations.fromMap(root.get("lobby"));
-        exit = Locations.fromMap(root.get("exit"));
+        globalLobby = pending.read(root, "lobby");
+        exit = pending.read(root, "exit");
 
         ConfigurationSection section = root.getConfigurationSection("arenas");
         if (section == null) {
@@ -51,10 +53,16 @@ public final class ArenaManager {
         plugin.getLogger().info("Loaded " + arenas.size() + " arena(s).");
     }
 
+    public void resolve() {
+        globalLobby = pending.resolve("lobby", globalLobby);
+        exit = pending.resolve("exit", exit);
+        arenas.values().forEach(Arena::resolve);
+    }
+
     public void save() {
         ConfigurationSection root = plugin.configs().arenas();
-        root.set("lobby", globalLobby == null ? null : Locations.toMap(globalLobby));
-        root.set("exit", exit == null ? null : Locations.toMap(exit));
+        root.set("lobby", pending.toSave("lobby", globalLobby));
+        root.set("exit", pending.toSave("exit", exit));
         root.set("arenas", null);
         ConfigurationSection section = root.createSection("arenas");
         for (Arena arena : arenas.values()) {
@@ -94,9 +102,13 @@ public final class ArenaManager {
     }
 
     public Arena firstFree(Player player) {
+        return firstFree(player, null);
+    }
+
+    public Arena firstFree(Player player, GameType type) {
         Arena best = null;
         for (Arena arena : arenas.values()) {
-            if (!arena.canJoin(player)) {
+            if (!arena.canJoin(player) || type != null && arena.type() != type) {
                 continue;
             }
             if (best == null || arena.playerCount() > best.playerCount()) {

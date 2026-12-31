@@ -29,6 +29,11 @@ public final class HookManager {
         detected.clear();
         for (String name : KNOWN) {
             detected.put(name, Bukkit.getPluginManager().isPluginEnabled(name));
+            if (!detected.get(name) && "true".equalsIgnoreCase(plugin.settings()
+                    .getString(null, "hooks." + name.toLowerCase(Locale.ROOT), "AUTO"))) {
+                plugin.getLogger().warning("hooks." + name.toLowerCase(Locale.ROOT)
+                        + " is set to true, but " + name + " is not installed.");
+            }
         }
         if (isEnabled("PlaceholderAPI")) {
             try {

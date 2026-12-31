@@ -7,7 +7,17 @@
 #  Every value in here can be overridden per arena, see
 #  "overrides" in arenas.yml.
 # ============================================================
-config-version: 1
+version: 2
+
+# Downloads new versions into the update folder, they are used after the next restart
+auto-update: true
+
+# Tells players with murder.admin about a new version when they join
+update-notify: true
+
+# CLASSIC | DOUBLE_UP | INFECTION | ASSASSINS
+# Per arena: /murder set <arena> mode <mode>
+game-mode: CLASSIC
 
 # Players per arena (defaults, can be overridden per arena)
 min-players: 4
@@ -36,6 +46,20 @@ roles:
   avoid-repeat-murderer: true
   weapon-delay: 15            # seconds until knife and detective bow are handed out
 
+modes:
+  double-up:
+    # Small rounds get fewer murderers
+    murderers: 2
+    detectives: 2
+  infection:
+    start-infected: 1
+    respawn-seconds: 5
+    arrow-regen-seconds: 8     # survivors get a new arrow after this time (0 = only from gold)
+    infected-throw: false      # may the infected throw the knife
+    infected-speed: 0          # 0 = off, 1 = Speed I, 2 = Speed II
+  assassins:
+    compass: true              # points at the current target
+
 gold:
   respawn-seconds: 20
   # Amount of gold that automatically grants a bow
@@ -61,7 +85,6 @@ bow:
 knife:
   throwable: true
   throw-cooldown: 5
-  # Seconds until a thrown knife returns to the murderer (0 = never)
   throw-windup: 0.2           # seconds between right click and release
   # Attack speed attribute while holding the knife (removes the 1.9 cooldown)
   attack-speed: 24.0
@@ -85,7 +108,9 @@ nametags:
   hide-above-head: true
   hide-in-lobby: false
   hide-for-spectators: false
+  # Give back the scoreboard with its teams that the player had before joining
   restore-previous-team: true
+  # Show corpses.name on the corpse instead of the player name
   hide-on-corpse: true
   hide-in-tablist: false
   tablist-alias: "&7Player %number%"
@@ -98,8 +123,11 @@ nametags:
 spectator:
   fly: true
   speed: 2
+  # Also removes the dead from the tab list of everyone who is still alive
   hidden-from-alive: true
+  # Only for guests who never played, the dead follow chat.dead-separate
   separate-chat: true
+  # The dead see the role in front of every name
   can-see-roles: true
 
 chat:
@@ -179,7 +207,7 @@ corpses:
   show-name: false
   # NEVER true - it would reveal the detective
   show-role: false
-  # Corpse plugins would hand out the bow or the knife
+  # Right click a corpse to take the gold of the victim
   lootable: false
   remove-on-round-end: true
   blood:
@@ -202,7 +230,8 @@ replay:
   min-players: 4
   name-pattern: "mm_%arena%_%date%_%id%"
   offer-after-round: true
-  watch-in-world: ""         # empty = play back inside the arena itself
+  # Name of a loaded world with a copy of the map, empty = the arena itself
+  watch-in-world: ""
   # NEVER true - it would reveal the murderer mid-round
   allow-during-round: false
   speed-control: true
@@ -231,11 +260,11 @@ rewards:
 
 cosmetics:
   enabled: true
-  # Currency: coins earned across all rounds
-  currency: coins
+  currency: coins            # coins | vault
 
 stats:
   enabled: true
+  # MYSQL can be shared by several servers. An empty table is filled from stats.yml once.
   storage: FILE              # FILE | MYSQL
   save-interval-seconds: 300
   mysql:
@@ -277,7 +306,9 @@ extras:
   last-man-standing-seconds: 0
   reveal-at-survivors: 2       # the map shows everyone once this few non-murderers are left
   reveal-glow: false           # let them glow at that point as well
-  murderer-speed-at-survivors: 1
+  # Speed I for the murderer once this few others are left (0 = off)
+  murderer-speed-at-survivors: 0
+  # Entering the world of an arena joins it, not in creative mode
   auto-join-on-world-enter: false
   disable-hunger: true
   keep-items-on-death: false
@@ -307,16 +338,19 @@ cleanup:
   reset-weather: true
   restore-inventories: true
   clear-potion-effects: true
-  # Safety net: abort after this time and log an error
+  # Restoring blocks or copying the world stops after this time and logs an error
   timeout-seconds: 10
   # Remove leftovers of a crash on server start
   on-startup: true
   verify-after-reset: true
 
 world-reset:
+  # BLOCK_LOG restores every block that changed during the round.
+  # COPY replaces the whole arena world, needs /murder savetemplate <arena> once.
   mode: BLOCK_LOG            # NONE | BLOCK_LOG | COPY
   template-folder: "templates/%arena%"
   async-copy: true
+  # false = the world stays loaded until the copy is ready
   unload-before-copy: true
 
 audit-log:

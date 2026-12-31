@@ -6,7 +6,7 @@
 #  with an empty hand. High favor means a blessing, low favor
 #  means a curse. Investing gold lowers the risk.
 # ============================================================
-config-version: 1
+version: 1
 
 kali:
   enabled: true

@@ -28,6 +28,7 @@ public final class PlayerSnapshot {
     private final float flySpeed;
     private final int fireTicks;
     private final List<PotionEffect> effects;
+    private final Location compass;
 
     private PlayerSnapshot(Player player) {
         this.contents = player.getInventory().getContents().clone();
@@ -46,6 +47,7 @@ public final class PlayerSnapshot {
         this.flySpeed = player.getFlySpeed();
         this.fireTicks = player.getFireTicks();
         this.effects = new ArrayList<>(player.getActivePotionEffects());
+        this.compass = player.getCompassTarget();
     }
 
     public static PlayerSnapshot take(Player player) {
@@ -83,11 +85,20 @@ public final class PlayerSnapshot {
         player.sendActionBar(net.kyori.adventure.text.Component.empty());
     }
 
-    public void restore(Player player) {
+    public void restore(Player player, boolean inventory, boolean clearEffects) {
+        List<PotionEffect> running = new ArrayList<>(player.getActivePotionEffects());
         wipe(player);
-        player.getInventory().setContents(contents);
-        player.getInventory().setArmorContents(armour);
-        player.getInventory().setItemInOffHand(offHand);
+        if (inventory) {
+            player.getInventory().setContents(contents);
+            player.getInventory().setArmorContents(armour);
+            player.getInventory().setItemInOffHand(offHand);
+        }
+        if (!clearEffects) {
+            player.addPotionEffects(running);
+        }
+        if (compass.isWorldLoaded()) {
+            player.setCompassTarget(compass);
+        }
         player.setGameMode(gameMode);
         player.setHealth(Math.min(health, maxHealth(player)));
         player.setFoodLevel(foodLevel);

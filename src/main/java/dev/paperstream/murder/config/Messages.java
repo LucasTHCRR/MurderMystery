@@ -29,12 +29,14 @@ public final class Messages {
     private String prefix = "";
     private boolean perPlayer;
     private final Map<String, ConfigurationSection> languages = new HashMap<>();
+    private final java.util.List<YamlConfiguration> shipped;
     private String defaultLanguage = "en";
     private String fallbackLanguage = "en";
 
     public Messages(Plugin plugin, ConfigFile file) {
         this.plugin = plugin;
         this.file = file;
+        this.shipped = ConfigHistory.shipped(plugin, "messages.yml");
         reload(null);
     }
 
@@ -93,7 +95,7 @@ public final class Messages {
     }
 
     private Object rawValue(ConfigurationSection source, String key) {
-        if (source != null && source.contains(key)) {
+        if (source != null && source.contains(key) && !(source == languages.get("en") && isShipped(source, key))) {
             return source.get(key);
         }
         if (file.raw().contains(key)) {
@@ -104,6 +106,20 @@ public final class Messages {
             return fallback.get(key);
         }
         return null;
+    }
+
+    // lang/messages_en.yml ist eine Kopie der Vorgabe und darf Änderungen in messages.yml nicht überdecken
+    private boolean isShipped(ConfigurationSection source, String key) {
+        Object own = source.get(key);
+        for (YamlConfiguration version : shipped) {
+            Object original = version.get(key);
+            if (own instanceof ConfigurationSection a && original instanceof ConfigurationSection b
+                    ? a.getValues(true).toString().equals(b.getValues(true).toString())
+                    : java.util.Objects.equals(own, original)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public String rawString(String key) {

@@ -42,17 +42,26 @@ public final class RoleAssigner {
             return;
         }
 
+        if (arena.type() == GameType.ASSASSINS) {
+            for (GamePlayer participant : pool) {
+                forced.remove(participant.uuid());
+                participant.role(Role.ASSASSIN);
+                participant.startRole(Role.ASSASSIN);
+            }
+            return;
+        }
+
         int total = pool.size();
-        int murderers = arena.forcedMurderers() > 0
-                ? arena.forcedMurderers()
-                : Math.max(1, ceilDiv(total, plugin.settings().getInt(arena, "roles.players-per-murderer", 16)));
-        int detectives = arena.forcedDetectives() >= 0
-                ? arena.forcedDetectives()
-                : Math.max(1, ceilDiv(total, plugin.settings().getInt(arena, "roles.players-per-detective", 16)));
+        int murderers = murderers(arena, total);
+        int detectives = detectives(arena, total);
 
         murderers = Math.min(murderers, Math.max(1, total - 1));
-        detectives = Math.max(total >= 2 ? 1 : 0, Math.min(detectives, Math.max(0, total - murderers - 1)));
-        detectives = Math.min(detectives, Math.max(0, total - murderers));
+        if (arena.type() == GameType.INFECTION) {
+            detectives = 0;
+        } else {
+            detectives = Math.max(total >= 2 ? 1 : 0, Math.min(detectives, Math.max(0, total - murderers - 1)));
+            detectives = Math.min(detectives, Math.max(0, total - murderers));
+        }
 
         List<GamePlayer> remaining = new ArrayList<>(pool);
         List<GamePlayer> chosenMurderers = new ArrayList<>();
@@ -114,7 +123,36 @@ public final class RoleAssigner {
             if (participant.role() == null) {
                 participant.role(Role.INNOCENT);
             }
+            if (arena.type() == GameType.INFECTION) {
+                participant.role(participant.role() == Role.MURDERER ? Role.INFECTED : Role.SURVIVOR);
+            }
+            participant.startRole(participant.role());
         }
+    }
+
+    private int murderers(Arena arena, int total) {
+        if (arena.type() == GameType.INFECTION) {
+            return Math.max(1, plugin.settings().getInt(arena, "modes.infection.start-infected", 1));
+        }
+        if (arena.forcedMurderers() > 0) {
+            return arena.forcedMurderers();
+        }
+        if (arena.type() == GameType.DOUBLE_UP) {
+            // Kleine Runden bekommen weniger Murderer, sonst sind sie sofort vorbei
+            return Math.min(Math.max(1, plugin.settings().getInt(arena, "modes.double-up.murderers", 2)),
+                    Math.max(1, (total - 1) / 2));
+        }
+        return Math.max(1, ceilDiv(total, plugin.settings().getInt(arena, "roles.players-per-murderer", 16)));
+    }
+
+    private int detectives(Arena arena, int total) {
+        if (arena.forcedDetectives() >= 0) {
+            return arena.forcedDetectives();
+        }
+        if (arena.type() == GameType.DOUBLE_UP) {
+            return Math.max(1, plugin.settings().getInt(arena, "modes.double-up.detectives", 2));
+        }
+        return Math.max(1, ceilDiv(total, plugin.settings().getInt(arena, "roles.players-per-detective", 16)));
     }
 
     public void forget(String arena) {

@@ -6,7 +6,7 @@
 #  only visible while the knife is drawn - exactly when the role
 #  is blown anyway. No clothing skins, no permanent particles.
 # ============================================================
-config-version: 1
+version: 1
 
 categories:
   knife:

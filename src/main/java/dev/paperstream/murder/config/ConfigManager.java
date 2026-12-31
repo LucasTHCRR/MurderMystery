@@ -15,6 +15,13 @@ public final class ConfigManager {
 
     public ConfigManager(Plugin plugin) {
         this.plugin = plugin;
+        ConfigHistory.upgrade(plugin, "config.yml", 2);
+        ConfigHistory.upgrade(plugin, "messages.yml", 2);
+        ConfigHistory.upgrade(plugin, "scoreboard.yml", 2);
+        ConfigHistory.upgrade(plugin, "items.yml", 2);
+        for (String name : new String[]{"sounds.yml", "gui.yml", "kali.yml", "potions.yml", "cosmetics.yml"}) {
+            ConfigHistory.upgrade(plugin, name, 1);
+        }
         register("config.yml");
         register("messages.yml");
         register("arenas.yml");
@@ -27,7 +34,6 @@ public final class ConfigManager {
         register("potions.yml");
         register("cosmetics.yml");
 
-        files.put("stats.yml", new ConfigFile(plugin, "stats.yml", false));
         files.put("replays.yml", new ConfigFile(plugin, "replays.yml", false));
 
         this.messages = new Messages(plugin, files.get("messages.yml"));
@@ -87,10 +93,6 @@ public final class ConfigManager {
         return files.get("cosmetics.yml").raw();
     }
 
-    public org.bukkit.configuration.file.YamlConfiguration stats() {
-        return files.get("stats.yml").raw();
-    }
-
     public org.bukkit.configuration.file.YamlConfiguration replays() {
         return files.get("replays.yml").raw();
     }
@@ -141,7 +143,6 @@ public final class ConfigManager {
     public void saveAll() {
         save("arenas.yml");
         save("npcs.yml");
-        save("stats.yml");
         save("replays.yml");
     }
 }

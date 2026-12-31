@@ -16,7 +16,7 @@
 
 # MurderMystery
 
-Murder Mystery Classic for your own Paper server. One murderer, one detective, everyone else is innocent, and nobody knows who is who.
+Murder Mystery for your own Paper server. One murderer, one detective, everyone else is innocent, and nobody knows who is who. Double Up, Infection and Assassins are in there too.
 
 ---
 
@@ -64,7 +64,22 @@ Roles are announced at the start. The knife and the detective bow arrive after 1
 
 **Friendly fire** is punished: hitting an innocent with an arrow kills the shooter too.
 
-**The final phase** starts when two survivors are left and everyone glows. With one survivor left the murderer gets Speed I.
+**The final phase** starts when two survivors are left and everyone glows. Speed I for the murderer is off, `extras.murderer-speed-at-survivors` turns it on.
+
+---
+
+## Modes
+
+Set `game-mode` in `config.yml` or per arena with `/murder set <arena> mode <mode>`.
+
+| Mode | How it goes |
+|---|---|
+| `classic` | one murderer, one detective |
+| `double-up` | two murderers, two detectives, small rounds get fewer murderers |
+| `infection` | whoever gets caught comes back infected and hunts the others, survivors win when the time runs out |
+| `assassins` | everyone has a knife and one target, the last one alive wins |
+
+`/murder join infection` finds a free arena with that mode.
 
 ---
 
@@ -95,7 +110,7 @@ Main command `/murder`, aliases `/mm` and `/murdermystery`.
 
 | Command | Permission |
 |---|---|
-| `/murder join [arena]` | `murder.play` |
+| `/murder join [arena\|mode]` | `murder.play` |
 | `/murder leave` | `murder.play` |
 | `/murder role` | `murder.play` |
 | `/murder list` | `murder.play` |
@@ -122,6 +137,7 @@ Main command `/murder`, aliases `/mm` and `/murdermystery`.
 | `/murder npc ...` | lobby NPCs |
 | `/murder kali ...` | test blessings, check chances, set favor |
 | `/murder start\|stop\|kick\|forcerole\|forcemap` | control a round |
+| `/murder savetemplate <arena>` | save the world for `world-reset.mode: COPY` |
 | `/murder cleanup\|debug\|hooks\|save` | maintenance |
 | `/murder config get\|set\|list <path>` | change config in game |
 | `/murder reload [file]` | reload everything or one file |
@@ -154,7 +170,7 @@ Nothing is hard coded. No text, no number, no item, no sound, no particle.
 
 | File | Contains |
 |---|---|
-| `config.yml` | times, roles, gold, death rules, blocked commands, hooks |
+| `config.yml` | times, mode, roles, gold, death rules, blocked commands, hooks |
 | `messages.yml` | every line of text, including the in-game help |
 | `arenas.yml` | arenas, spawns, zones, per arena overrides (written at runtime) |
 | `npcs.yml` | every NPC (written at runtime) |
@@ -165,7 +181,7 @@ Nothing is hard coded. No text, no number, no item, no sound, no particle.
 | `kali.yml` | altar, favor curve, blessings, curses |
 | `potions.yml` | mystery potion colours, effects, ratio |
 | `cosmetics.yml` | skins, effects, prices |
-| `stats.yml` | statistics per uuid |
+| `stats.yml` | statistics per uuid, unless `stats.storage` is `MYSQL` |
 
 Every global option can be overridden per arena. What is in `arenas.yml` wins, what is missing comes from `config.yml`:
 
@@ -179,6 +195,12 @@ arenas:
 ```
 
 `/murder reload` reloads without a restart. Running rounds are left alone.
+
+Several servers can share their stats with `stats.storage: MYSQL`. An empty table is filled from `stats.yml` once.
+
+New versions are downloaded into the update folder and used after the next restart. `auto-update: false` turns that off. Admins get a message when they join, `update-notify` switches it.
+
+After an update the config files get the new options on their own. Values you changed stay as they are and the old file is kept as `.bak`.
 
 ---
 
@@ -227,7 +249,8 @@ All optional and detected at runtime. `/murder hooks` shows what was found and w
 |---|---|
 | Citizens, FancyNpcs, ZNPCsPlus | lobby NPCs |
 | PlaceholderAPI | `%papi_<placeholder>%` in scoreboard and holograms |
-| Vault | paying rewards into the server economy |
+| Vault | paying rewards into the server economy, shop prices with `cosmetics.currency: vault`, rank prefixes in chat |
+| WorldEdit, WorldGuard | arena bounds from a selection or a region |
 | AdvancedReplay | round replays |
 | CorpseReborn | corpses at the place of death |
 

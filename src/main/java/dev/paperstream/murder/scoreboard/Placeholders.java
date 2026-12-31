@@ -4,6 +4,7 @@ import dev.paperstream.murder.MurderPlugin;
 import dev.paperstream.murder.game.Arena;
 import dev.paperstream.murder.game.GamePlayer;
 import dev.paperstream.murder.game.GameState;
+import dev.paperstream.murder.game.GameType;
 import dev.paperstream.murder.game.Role;
 import dev.paperstream.murder.game.WinChecker;
 import dev.paperstream.murder.stats.PlayerStats;
@@ -37,12 +38,19 @@ public final class Placeholders {
             map.put("kd", stats.formattedKd());
             map.put("coins", String.valueOf(stats.coins()));
             map.put("level", String.valueOf(stats.level()));
+            map.put("xp", String.valueOf(Math.max(0, stats.xp())));
         }
 
         if (arena == null) {
             return map;
         }
         map.put("arena", arena.name());
+        map.put("mode", plugin.msg().rawString(arena.type().messageKey()));
+        map.put("survivors", String.valueOf(arena.aliveOf(Role.SURVIVOR).size()));
+        map.put("infected", String.valueOf(arena.participants().stream()
+                .filter(other -> !other.spectator() && other.role() == Role.INFECTED).count()));
+        GamePlayer target = participant == null ? null : plugin.modes().target(arena, participant);
+        map.put("target", target == null ? "-" : target.name());
         map.put("map", Text.plain(arena.displayName()));
         map.put("author", arena.author());
         map.put("state", plugin.msg().rawString(arena.state().messageKey()));
@@ -100,8 +108,11 @@ public final class Placeholders {
     private String winnerText(Arena arena) {
         WinChecker.Result result = arena.result();
         return switch (result) {
-            case INNOCENTS -> plugin.msg().rawString("role.innocent");
-            case MURDERERS -> plugin.msg().rawString("role.murderer");
+            case INNOCENTS -> plugin.msg().rawString(arena.type() == GameType.INFECTION
+                    ? "role.survivor" : "role.innocent");
+            case MURDERERS -> plugin.msg().rawString(arena.type() == GameType.INFECTION
+                    ? "role.infected" : "role.murderer");
+            case ASSASSIN -> arena.winnerName();
             case DRAW -> plugin.msg().rawString("win-nobody");
             default -> "-";
         };

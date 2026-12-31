@@ -3,7 +3,6 @@ package dev.paperstream.murder.stats;
 import dev.paperstream.murder.MurderPlugin;
 import dev.paperstream.murder.game.Arena;
 import dev.paperstream.murder.game.GamePlayer;
-import dev.paperstream.murder.game.Role;
 import dev.paperstream.murder.game.WinChecker;
 import dev.paperstream.murder.util.Ph;
 import org.bukkit.Bukkit;
@@ -42,14 +41,10 @@ public final class RewardService {
             }
             Player player = participant.player();
             int amount = coins("per-game") + participant.goldCollected() * coins("per-gold-collected");
-            boolean won = switch (result) {
-                case INNOCENTS -> participant.role() != Role.MURDERER;
-                case MURDERERS -> participant.role() == Role.MURDERER;
-                default -> false;
-            };
+            boolean won = WinChecker.won(arena, participant, result);
             if (won) {
                 amount += switch (participant.role()) {
-                    case MURDERER -> coins("murderer-win");
+                    case MURDERER, INFECTED, ASSASSIN -> coins("murderer-win");
                     case DETECTIVE -> coins("detective-win");
                     default -> coins("innocent-win");
                 };
@@ -67,9 +62,25 @@ public final class RewardService {
             return;
         }
         PlayerStats stats = plugin.stats().get(player.getUniqueId());
+        int before = xp(stats);
         stats.addCoins(amount);
+        stats.xp(before + amount);
         plugin.msg().send(player, "coins-earned", Ph.of("amount", amount, "reason", reason));
         checkLevel(player, stats);
+    }
+
+    // Alte Statistiken haben noch kein XP, ihr Level soll beim Update nicht sinken
+    private int xp(PlayerStats stats) {
+        if (stats.xp() >= 0) {
+            return stats.xp();
+        }
+        int base = plugin.settings().getInt(null, "rewards.level.base", 100);
+        int growth = plugin.settings().getInt(null, "rewards.level.growth", 25);
+        int spent = 0;
+        for (int level = 0; level < stats.level(); level++) {
+            spent += base + growth * level;
+        }
+        return Math.max(spent, stats.coins());
     }
 
     private void checkLevel(Player player, PlayerStats stats) {
@@ -78,7 +89,7 @@ public final class RewardService {
         int level = 0;
         int needed = base;
         int spent = 0;
-        while (stats.coins() >= spent + needed) {
+        while (stats.xp() >= spent + needed) {
             spent += needed;
             level++;
             needed = base + growth * level;
@@ -102,18 +113,7 @@ public final class RewardService {
                 || !plugin.hooks().isEnabled("Vault")) {
             return;
         }
-        double multiplier = plugin.settings().getDouble(null, "rewards.vault.multiplier", 1.0);
-        try {
-            Class<?> economyClass = Class.forName("net.milkbowl.vault.economy.Economy");
-            var registration = Bukkit.getServicesManager().getRegistration(economyClass.asSubclass(Object.class));
-            if (registration == null) {
-                return;
-            }
-            Object economy = registration.getProvider();
-            economyClass.getMethod("depositPlayer", org.bukkit.OfflinePlayer.class, double.class)
-                    .invoke(economy, player, amount * multiplier);
-        } catch (Throwable throwable) {
-            plugin.getLogger().fine("Vault payout failed: " + throwable.getMessage());
-        }
+        plugin.economy().deposit(player,
+                amount * plugin.settings().getDouble(null, "rewards.vault.multiplier", 1.0));
     }
 }

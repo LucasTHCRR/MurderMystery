@@ -6,7 +6,6 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
 
@@ -16,7 +15,7 @@ public final class SkinCache {
     }
 
     private final MurderPlugin plugin;
-    private final Map<String, Entry> cache = new HashMap<>();
+    private final Map<String, Entry> cache = new java.util.concurrent.ConcurrentHashMap<>();
 
     public SkinCache(MurderPlugin plugin) {
         this.plugin = plugin;

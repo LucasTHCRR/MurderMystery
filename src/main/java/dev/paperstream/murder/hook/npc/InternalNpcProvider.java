@@ -49,6 +49,7 @@ public final class InternalNpcProvider implements NpcProvider {
         ArmorStand stand = location.getWorld().spawn(location, ArmorStand.class, entity -> {
             entity.setInvulnerable(plugin.settings().getBoolean(null, "npcs.invulnerable", true));
             entity.setGravity(plugin.settings().getBoolean(null, "npcs.gravity", false));
+            entity.setCollidable(plugin.settings().getBoolean(null, "npcs.collidable", false));
             entity.setBasePlate(false);
             entity.setArms(true);
             entity.setCanPickupItems(false);

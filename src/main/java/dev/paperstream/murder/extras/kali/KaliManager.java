@@ -210,7 +210,7 @@ public final class KaliManager {
         }
         List<String> allowed = root().getStringList("allow-roles");
         if (!allowed.isEmpty() && participant.role() != null
-                && !allowed.contains(participant.role().name())) {
+                && !participant.role().listedIn(allowed)) {
             plugin.msg().send(player, "kali-role-denied");
             return;
         }
@@ -296,7 +296,7 @@ public final class KaliManager {
                 continue;
             }
             List<String> deny = entry.getStringList("deny-roles");
-            if (participant.role() != null && deny.contains(participant.role().name())) {
+            if (participant.role() != null && participant.role().listedIn(deny)) {
                 continue;
             }
             ids.add(key);
@@ -355,7 +355,9 @@ public final class KaliManager {
             }
             case "ANCIENT_BOW" -> {
                 arena.giveBow(participant, false);
-                infiniteBow.add(participant.uuid());
+                if (config.getBoolean("infinite", true)) {
+                    infiniteBow.add(participant.uuid());
+                }
                 ItemStack arrow = plugin.items().arrow();
                 arrow.setAmount(64);
                 player.getInventory().setItem(plugin.items().slot("arrow", 9), arrow);

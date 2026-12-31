@@ -4,6 +4,7 @@ import dev.paperstream.murder.MurderPlugin;
 import dev.paperstream.murder.game.Arena;
 import dev.paperstream.murder.game.GamePlayer;
 import dev.paperstream.murder.game.GameState;
+import dev.paperstream.murder.game.GameType;
 import dev.paperstream.murder.stats.PlayerStats;
 import dev.paperstream.murder.util.Ph;
 import dev.paperstream.murder.util.Text;
@@ -29,7 +30,16 @@ public final class PlayerCommands extends CommandGroup {
                 .permission("murder.play")
                 .usage("/murder join [arena]")
                 .topic("arena")
-                .tab((sender, args) -> args.length == 1 ? arenaNames() : List.of())
+                .tab((sender, args) -> {
+                    if (args.length != 1) {
+                        return List.of();
+                    }
+                    List<String> names = new ArrayList<>(arenaNames());
+                    for (GameType type : GameType.values()) {
+                        names.add(type.key());
+                    }
+                    return names;
+                })
                 .run(this::join));
 
         list.add(SimpleSub.of("leave")
@@ -172,7 +182,14 @@ public final class PlayerCommands extends CommandGroup {
             return;
         }
         Arena arena;
-        if (args.length > 0) {
+        GameType type = args.length > 0 && plugin.arenas().get(args[0]) == null ? GameType.parse(args[0]) : null;
+        if (type != null) {
+            arena = plugin.arenas().firstFree(player, type);
+            if (arena == null) {
+                plugin.msg().send(sender, "arena-none-free");
+                return;
+            }
+        } else if (args.length > 0) {
             arena = arena(sender, args[0]);
         } else {
             arena = plugin.votes().winner(player);

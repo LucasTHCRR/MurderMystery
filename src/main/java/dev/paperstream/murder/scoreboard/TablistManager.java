@@ -44,6 +44,10 @@ public final class TablistManager {
         if (participant != null && (participant.spectator() || !participant.alive())) {
             prefix = plugin.configs().scoreboard().getString("tablist.spectator-prefix", "");
         }
+        if (participant != null && participant.role() != null
+                && plugin.configs().scoreboard().getBoolean("tablist.show-roles", false)) {
+            prefix += plugin.msg().rawString(participant.role().messageKey()) + " &8| &f";
+        }
         String name = plugin.nametags().tablistName(arena, participant, player);
         player.playerListName(Text.of(prefix + name));
     }

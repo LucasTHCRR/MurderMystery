@@ -209,6 +209,25 @@ public final class AdminCommands extends CommandGroup {
                     audit(sender, "cleanup", args.length > 0 ? args[0] : "all");
                 }));
 
+        list.add(SimpleSub.of("savetemplate")
+                .permission("murder.admin")
+                .usage("/murder savetemplate <arena>")
+                .console()
+                .tab((sender, args) -> args.length == 1 ? arenaNames() : List.of())
+                .run((sender, args) -> {
+                    need(args, 1);
+                    Arena arena = arena(sender, args[0]);
+                    if (arena.resetting() || !arena.participants().isEmpty()) {
+                        plugin.msg().send(sender, "arena-running");
+                        return;
+                    }
+                    plugin.msg().send(sender, "template-saving", Ph.of("arena", arena.name()));
+                    plugin.worldReset().saveTemplate(arena, error -> plugin.msg().send(sender,
+                            error == null ? "template-saved" : "template-failed",
+                            Ph.of("arena", arena.name(), "error", error == null ? "" : error)));
+                    audit(sender, "savetemplate", arena.name());
+                }));
+
         list.add(SimpleSub.of("debug")
                 .permission("murder.admin")
                 .usage("/murder debug")
@@ -235,7 +254,7 @@ public final class AdminCommands extends CommandGroup {
                 .run((sender, args) -> {
                     plugin.arenas().save();
                     plugin.npcs().save();
-                    plugin.stats().save();
+                    plugin.stats().saveAsync();
                     plugin.signs().save();
                     plugin.msg().send(sender, "saved");
                 }));

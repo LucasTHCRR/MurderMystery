@@ -120,7 +120,7 @@ public final class PotionManager {
         ConfigurationSection root = root();
         List<String> allowed = root.getStringList("allow-roles");
         if (!allowed.isEmpty() && participant.role() != null
-                && !allowed.contains(participant.role().name())) {
+                && !participant.role().listedIn(allowed)) {
             plugin.msg().send(player, "potion-role-denied");
             return;
         }
@@ -213,7 +213,7 @@ public final class PotionManager {
         GamePlayer participant = arena.participant(player.getUniqueId());
         List<String> allowed = effect.getStringList("allow-roles");
         boolean blocked = !allowed.isEmpty() && participant != null && participant.role() != null
-                && !allowed.contains(participant.role().name());
+                && !participant.role().listedIn(allowed);
         if (!blocked) {
             PotionEffectType type = Registries.effect(effect.getString("effect"));
             if (type != null) {

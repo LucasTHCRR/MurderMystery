@@ -67,7 +67,8 @@ public final class BoardManager {
 
     public Scoreboard boardOf(Player player) {
         return boards.computeIfAbsent(player.getUniqueId(), uuid -> {
-            if (plugin.configs().scoreboard().getBoolean("sidebar.restore-previous", true)) {
+            if (plugin.configs().scoreboard().getBoolean("sidebar.restore-previous", true)
+                    && plugin.settings().getBoolean(null, "nametags.restore-previous-team", true)) {
                 previous.put(uuid, player.getScoreboard());
             }
             Scoreboard board = Bukkit.getScoreboardManager().getNewScoreboard();
@@ -235,7 +236,9 @@ public final class BoardManager {
                 && arena.state() == GameState.RUNNING) {
             state = "spectator";
         }
-        return resolve(sidebar, state, participant, 0);
+        // Ein Modus darf eigene Zeilen mitbringen, etwa ending-assassins
+        String special = state + "-" + arena.type().key();
+        return resolve(sidebar, sidebar.contains(special) ? special : state, participant, 0);
     }
 
     private List<String> resolve(ConfigurationSection sidebar, String state, GamePlayer participant, int depth) {

@@ -3,25 +3,38 @@ package dev.paperstream.murder.stats;
 import dev.paperstream.murder.MurderPlugin;
 import dev.paperstream.murder.game.Arena;
 import dev.paperstream.murder.game.GamePlayer;
-import dev.paperstream.murder.game.Role;
 import dev.paperstream.murder.game.WinChecker;
+import dev.paperstream.murder.stats.storage.FileStatsStorage;
+import dev.paperstream.murder.stats.storage.MySqlStatsStorage;
+import dev.paperstream.murder.stats.storage.StatsStorage;
 import dev.paperstream.murder.util.Registries;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.MemoryConfiguration;
 import org.bukkit.entity.Player;
 
+import java.io.File;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 public final class StatsManager {
 
     private final MurderPlugin plugin;
     private final Map<UUID, PlayerStats> cache = new HashMap<>();
     private final Leaderboard leaderboard;
+    private final ExecutorService writer = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "MurderMystery-Stats");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private StatsStorage storage;
 
     public StatsManager(MurderPlugin plugin) {
         this.plugin = plugin;
@@ -34,34 +47,142 @@ public final class StatsManager {
 
     public void load() {
         cache.clear();
-        ConfigurationSection root = plugin.configs().stats().getConfigurationSection("players");
-        if (root == null) {
+        File file = new File(plugin.getDataFolder(), "stats.yml");
+        if ("MYSQL".equalsIgnoreCase(plugin.settings().getString(null, "stats.storage", "FILE"))) {
+            try {
+                storage = new MySqlStatsStorage(plugin.settings().section("stats.mysql"));
+                fill(storage.loadAll());
+                if (cache.isEmpty() && file.isFile()) {
+                    fill(new FileStatsStorage(file).loadAll());
+                    cache.values().forEach(PlayerStats::markDirty);
+                    plugin.getLogger().info("Copied " + cache.size() + " players from stats.yml into MySQL.");
+                    saveAsync();
+                }
+                plugin.getLogger().info("Stats are stored in MySQL.");
+                return;
+            } catch (Exception exception) {
+                plugin.getLogger().severe("MySQL is not reachable, using stats.yml until the next restart: "
+                        + exception.getMessage());
+                if (storage != null) {
+                    storage.close();
+                }
+                cache.clear();
+            }
+        }
+        storage = new FileStatsStorage(file);
+        try {
+            fill(storage.loadAll());
+        } catch (Exception exception) {
+            File copy = new File(plugin.getDataFolder(), "stats.yml.broken-" + System.currentTimeMillis());
+            plugin.getLogger().severe("stats.yml could not be read, it is kept as " + copy.getName() + ": "
+                    + exception.getMessage());
+            if (!file.renameTo(copy)) {
+                plugin.getLogger().severe("stats.yml could not be renamed.");
+            }
+        }
+    }
+
+    private void fill(Map<UUID, ConfigurationSection> players) {
+        players.forEach((uuid, section) -> cache.put(uuid, PlayerStats.load(uuid, section)));
+    }
+
+    // Der Schnappschuss entsteht im Hauptthread, geschrieben wird im eigenen Thread
+    public void saveAsync() {
+        Map<UUID, ConfigurationSection> changed = new HashMap<>();
+        for (PlayerStats stats : cache.values()) {
+            if (stats.dirty()) {
+                ConfigurationSection section = new MemoryConfiguration();
+                stats.save(section);
+                changed.put(stats.uuid(), section);
+            }
+        }
+        if (changed.isEmpty() || writer.isShutdown()) {
             return;
         }
-        for (String key : root.getKeys(false)) {
+        writer.execute(() -> {
             try {
-                UUID uuid = UUID.fromString(key);
-                cache.put(uuid, PlayerStats.load(uuid, root.getConfigurationSection(key)));
-            } catch (IllegalArgumentException ignored) {
-                plugin.getLogger().warning("stats.yml contains an invalid uuid: " + key);
+                storage.save(changed);
+            } catch (Exception exception) {
+                plugin.getLogger().warning("Stats could not be saved, trying again later: " + exception.getMessage());
+                if (plugin.isEnabled()) {
+                    plugin.getServer().getScheduler().runTask(plugin, () -> changed.keySet().forEach(uuid -> {
+                        PlayerStats stats = cache.get(uuid);
+                        if (stats != null) {
+                            stats.markDirty();
+                        }
+                    }));
+                }
             }
+        });
+    }
+
+    public void autosave() {
+        saveAsync();
+        if (storage.shared()) {
+            writer.execute(() -> {
+                try {
+                    Map<UUID, ConfigurationSection> players = storage.loadAll();
+                    plugin.getServer().getScheduler().runTask(plugin, () -> players.forEach((uuid, section) -> {
+                        if (plugin.getServer().getPlayer(uuid) == null) {
+                            replace(uuid, section);
+                        }
+                    }));
+                } catch (Exception exception) {
+                    plugin.getLogger().warning("Stats could not be refreshed: " + exception.getMessage());
+                }
+            });
         }
     }
 
-    public void save() {
-        ConfigurationSection root = plugin.configs().stats();
-        for (PlayerStats stats : cache.values()) {
-            ConfigurationSection section = root.getConfigurationSection("players." + stats.uuid());
-            if (section == null) {
-                section = root.createSection("players." + stats.uuid());
-            }
-            stats.save(section);
+    private void replace(UUID uuid, ConfigurationSection section) {
+        PlayerStats current = cache.get(uuid);
+        if (current == null || !current.dirty()) {
+            cache.put(uuid, PlayerStats.load(uuid, section));
         }
-        plugin.configs().save("stats.yml");
     }
 
-    public void saveAsync() {
-        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, this::save);
+    public void onJoin(Player player) {
+        if (!storage.shared()) {
+            touchName(player);
+            return;
+        }
+        UUID uuid = player.getUniqueId();
+        // Der vorherige Server speichert erst beim Verlassen, darum kurz warten
+        plugin.getServer().getScheduler().runTaskLater(plugin, () -> writer.execute(() -> {
+            try {
+                ConfigurationSection section = storage.load(uuid);
+                plugin.getServer().getScheduler().runTask(plugin, () -> {
+                    if (section != null) {
+                        replace(uuid, section);
+                    }
+                    if (player.isOnline()) {
+                        touchName(player);
+                    }
+                });
+            } catch (Exception exception) {
+                plugin.getLogger().warning("Stats of " + player.getName() + " could not be loaded: "
+                        + exception.getMessage());
+            }
+        }), 20L);
+    }
+
+    public void onQuit() {
+        if (storage.shared()) {
+            saveAsync();
+        }
+    }
+
+    public void close() {
+        saveAsync();
+        writer.shutdown();
+        try {
+            if (!writer.awaitTermination(15, TimeUnit.SECONDS)) {
+                plugin.getLogger().severe("Stats were still being saved at shutdown.");
+            }
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+        }
+        storage.close();
     }
 
     public PlayerStats get(UUID uuid) {
@@ -103,11 +224,7 @@ public final class StatsManager {
             PlayerStats stats = get(participant.uuid());
             stats.addGame();
             stats.addPlaytime(seconds);
-            boolean won = switch (result) {
-                case INNOCENTS -> participant.role() != Role.MURDERER;
-                case MURDERERS -> participant.role() == Role.MURDERER;
-                default -> false;
-            };
+            boolean won = WinChecker.won(arena, participant, result);
             if (won) {
                 stats.addWin();
                 stats.addRoleWin(participant.role().name());

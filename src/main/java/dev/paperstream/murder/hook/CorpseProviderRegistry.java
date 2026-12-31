@@ -21,8 +21,12 @@ public final class CorpseProviderRegistry {
 
     private final MurderPlugin plugin;
     private final Map<String, CorpseProvider> providers = new LinkedHashMap<>();
-    private final List<Object> roundCorpses = new ArrayList<>();
+    private final Map<String, List<Object>> roundCorpses = new java.util.HashMap<>();
+    private final Map<java.util.UUID, Loot> loot = new java.util.HashMap<>();
     private CorpseProvider active;
+
+    private record Loot(String arena, int gold) {
+    }
 
     public CorpseProviderRegistry(MurderPlugin plugin) {
         this.plugin = plugin;
@@ -95,9 +99,13 @@ public final class CorpseProviderRegistry {
         try {
             Object handle = active().spawn(player, location, seconds);
             if (handle != null) {
-                roundCorpses.add(handle);
+                roundCorpses.computeIfAbsent(arena.name(), key -> new ArrayList<>()).add(handle);
             }
-            lastWords(arena, victim, location, seconds);
+            if (handle instanceof org.bukkit.entity.Entity body && victim.gold() > 0
+                    && plugin.settings().getBoolean(arena, "corpses.lootable", false)) {
+                loot.put(body.getUniqueId(), new Loot(arena.name(), victim.gold()));
+            }
+            text(arena, victim, location, seconds);
         } catch (Throwable throwable) {
             plugin.getLogger().warning("Corpse could not be spawned: " + throwable.getMessage());
         }
@@ -133,43 +141,89 @@ public final class CorpseProviderRegistry {
         }
     }
 
-    private final List<org.bukkit.entity.TextDisplay> words = new ArrayList<>();
+    private final Map<String, List<org.bukkit.entity.TextDisplay>> words = new java.util.HashMap<>();
 
-    private void lastWords(Arena arena, GamePlayer victim, Location location, int seconds) {
-        if (!plugin.settings().getBoolean(arena, "corpses.last-words.enabled", true)) {
-            return;
+    public boolean loot(Arena arena, GamePlayer participant, Player player, java.util.UUID corpse) {
+        Loot found = loot.get(corpse);
+        if (found == null || !found.arena().equals(arena.name()) || !participant.alive() || participant.spectator()) {
+            return false;
         }
-        String text = plugin.chat().lastWords(victim.uuid(), arena.roundStart());
-        if (text == null || text.isBlank()) {
-            return;
+        loot.remove(corpse);
+        plugin.msg().send(player, "corpse-looted", dev.paperstream.murder.util.Ph.of("amount", found.gold()));
+        arena.gold().give(participant, player, found.gold());
+        return true;
+    }
+
+    private List<String> label(Arena arena, GamePlayer victim) {
+        List<String> lines = new ArrayList<>();
+        if (plugin.settings().getBoolean(arena, "corpses.show-name", false)) {
+            lines.add(plugin.settings().getBoolean(arena, "nametags.hide-on-corpse", true)
+                    ? plugin.settings().getString(arena, "corpses.name", "&8x")
+                    : plugin.msg().rawString("npc-corpse-name").replace("%player%", victim.name()));
         }
+        if (victim.role() != null && plugin.settings().getBoolean(arena, "corpses.show-role", false)) {
+            lines.add(plugin.msg().rawString(victim.role().messageKey()));
+        }
+        return lines;
+    }
+
+    private void text(Arena arena, GamePlayer victim, Location location, int seconds) {
+        List<String> lines = label(arena, victim);
+        String said = plugin.settings().getBoolean(arena, "corpses.last-words.enabled", true)
+                ? plugin.chat().lastWords(victim.uuid(), arena.roundStart()) : null;
+        if (said != null && !said.isBlank()) {
+            lines.addAll(lastWords(arena, victim, said));
+        }
+        if (!lines.isEmpty()) {
+            show(arena, String.join("\n", lines), location, seconds);
+        }
+    }
+
+    private List<String> lastWords(Arena arena, GamePlayer victim, String text) {
         int max = plugin.settings().getInt(arena, "corpses.last-words.max-length", 40);
         if (text.length() > max) {
             text = text.substring(0, max) + "...";
         }
         String title = plugin.msg().rawString("last-words-title").replace("%player%", victim.name());
         String line = plugin.msg().rawString("last-words-line").replace("%text%", text.replace("&", ""));
+        return List.of(title, line);
+    }
+
+    private void show(Arena arena, String text, Location location, int seconds) {
         Location spot = location.clone().add(0, plugin.settings().getDouble(arena, "corpses.last-words.height", 0.9), 0);
         org.bukkit.entity.TextDisplay display = spot.getWorld().spawn(spot, org.bukkit.entity.TextDisplay.class, entity -> {
             entity.setBillboard(org.bukkit.entity.Display.Billboard.CENTER);
             entity.setPersistent(false);
-            entity.text(dev.paperstream.murder.util.Text.of(title + "\n" + line));
+            entity.text(dev.paperstream.murder.util.Text.of(text));
         });
         dev.paperstream.murder.util.Tags.tag(display, "", dev.paperstream.murder.util.Tags.KIND_HOLOGRAM);
-        words.add(display);
+        words.computeIfAbsent(arena.name(), key -> new ArrayList<>()).add(display);
         if (seconds > 0) {
             plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
                 display.remove();
-                words.remove(display);
+                words.getOrDefault(arena.name(), new ArrayList<>()).remove(display);
             }, seconds * 20L);
         }
     }
 
-    public void removeAll() {
-        for (org.bukkit.entity.TextDisplay display : words) {
-            display.remove();
+    public void removeArena(String arena) {
+        List<org.bukkit.entity.TextDisplay> texts = words.remove(arena);
+        if (texts != null) {
+            texts.forEach(org.bukkit.entity.Entity::remove);
         }
+        loot.values().removeIf(entry -> entry.arena().equals(arena));
+        List<Object> corpses = roundCorpses.remove(arena);
+        if (corpses != null) {
+            for (Object corpse : corpses) {
+                active().remove(corpse);
+            }
+        }
+    }
+
+    public void removeAll() {
+        words.values().forEach(list -> list.forEach(org.bukkit.entity.Entity::remove));
         words.clear();
+        loot.clear();
         try {
             active().removeAll();
         } catch (Throwable throwable) {

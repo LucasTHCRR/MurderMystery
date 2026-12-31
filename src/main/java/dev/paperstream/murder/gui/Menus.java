@@ -58,7 +58,7 @@ public final class Menus {
                 ItemStack stack = Items.of(material == null ? Material.PAPER : material)
                         .name(entry.getString("name", key))
                         .lore(List.of(Text.fill(plugin.msg().rawString("shop-balance"),
-                                Ph.of("amount", stats.coins()))))
+                                Ph.of("amount", balance(player, stats)))))
                         .build();
                 String action = entry.getString("action", "NONE");
                 menu.set(entry.getInt("slot"), stack, clicker -> runAction(clicker, action));
@@ -92,7 +92,7 @@ public final class Menus {
                 boolean equipped = id.equals(stats.equipped(category));
                 Material material = Registries.material(entry.getString("material"));
                 List<String> lore = new ArrayList<>();
-                lore.add(Text.fill(plugin.msg().rawString("shop-balance"), Ph.of("amount", stats.coins())));
+                lore.add(Text.fill(plugin.msg().rawString("shop-balance"), Ph.of("amount", balance(player, stats))));
                 lore.add(owned ? (equipped ? "&a> equipped" : "&7Click to equip")
                         : "&7Price: &e" + entry.getInt("price", 0));
                 ItemStack stack = Items.of(material == null ? Material.NAME_TAG : material)
@@ -251,6 +251,23 @@ public final class Menus {
         }
     }
 
+    private boolean usesVault() {
+        return "vault".equalsIgnoreCase(plugin.settings().getString(null, "cosmetics.currency", "coins"))
+                && plugin.economy().available();
+    }
+
+    private String balance(Player player, PlayerStats stats) {
+        return usesVault() ? String.format(Locale.ROOT, "%.2f", plugin.economy().balance(player))
+                : String.valueOf(stats.coins());
+    }
+
+    private boolean pay(Player player, PlayerStats stats, int price) {
+        if (!usesVault()) {
+            return stats.spendCoins(price);
+        }
+        return plugin.economy().balance(player) >= price && plugin.economy().withdraw(player, price);
+    }
+
     private void buy(Player player, String value) {
         String[] parts = value.split("/", 2);
         if (parts.length < 2) {
@@ -273,8 +290,8 @@ public final class Menus {
             return;
         }
         int price = entry.getInt("price", 0);
-        if (!stats.spendCoins(price)) {
-            plugin.msg().send(player, "shop-not-enough", Ph.of("needed", price, "amount", stats.coins()));
+        if (!pay(player, stats, price)) {
+            plugin.msg().send(player, "shop-not-enough", Ph.of("needed", price, "amount", balance(player, stats)));
             plugin.sounds().play(player, "shop-fail");
             return;
         }

@@ -21,6 +21,13 @@ public interface ReplayService {
 
     void stop(Player viewer);
 
+    default int viewers() {
+        return 0;
+    }
+
+    default void tick() {
+    }
+
     List<ReplayInfo> listFor(UUID player, int limit);
 
     ReplayInfo info(String id);

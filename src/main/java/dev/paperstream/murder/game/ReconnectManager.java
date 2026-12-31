@@ -15,7 +15,6 @@ public final class ReconnectManager {
         final String arena;
         final Role role;
         final int gold;
-        final int kills;
         final boolean hasBow;
         final Location location;
         final ItemStack[] contents;
@@ -25,7 +24,6 @@ public final class ReconnectManager {
             this.arena = arena;
             this.role = participant.role();
             this.gold = participant.gold();
-            this.kills = participant.kills();
             this.hasBow = participant.hasBow();
             this.location = location;
             this.contents = contents;
@@ -46,7 +44,7 @@ public final class ReconnectManager {
         }
         boolean enabled = plugin.settings().getBoolean(arena, "reconnect.enabled", true);
         boolean murdererDies = plugin.settings().getBoolean(arena, "reconnect.murderer-instant-death", true);
-        if (!enabled || (participant.role() == Role.MURDERER && murdererDies)) {
+        if (!enabled || (participant.role() != null && participant.role().isKiller() && murdererDies)) {
             return false;
         }
         int window = plugin.settings().getInt(arena, "reconnect.window-seconds", 60);
@@ -94,6 +92,7 @@ public final class ReconnectManager {
         }
         plugin.boards().apply(player, arena);
         plugin.nametags().apply(arena, player);
+        arena.refreshVisibility();
         return true;
     }
 
@@ -118,6 +117,7 @@ public final class ReconnectManager {
             String mode = plugin.settings().getString(arena, "reconnect.on-timeout", "DEATH");
             if ("LEAVE".equalsIgnoreCase(mode)) {
                 arena.participants().remove(participant);
+                plugin.cleanup().keepSnapshot(participant);
             } else {
                 participant.alive(false);
                 arena.broadcast("death-quit", dev.paperstream.murder.util.Ph.of("player", participant.name()));

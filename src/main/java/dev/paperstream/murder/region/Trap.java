@@ -28,8 +28,8 @@ public final class Trap {
         public boolean allows(Role role) {
             return switch (this) {
                 case ALL -> true;
-                case INNOCENTS -> role != Role.MURDERER;
-                case MURDERERS -> role == Role.MURDERER;
+                case INNOCENTS -> role == Role.ASSASSIN || role.isInnocentSide();
+                case MURDERERS -> role.isKiller();
             };
         }
     }

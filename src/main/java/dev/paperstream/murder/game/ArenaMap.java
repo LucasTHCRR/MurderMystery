@@ -73,6 +73,11 @@ public final class ArenaMap {
         return view;
     }
 
+    public void invalidate() {
+        renderedFor = null;
+        image = null;
+    }
+
     private static MapView.Scale scaleFor(int size) {
         if (size <= 128) {
             return MapView.Scale.CLOSEST;

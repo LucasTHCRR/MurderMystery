@@ -24,12 +24,19 @@ public final class ConnectionListener implements Listener {
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
-        plugin.stats().touchName(player);
+        plugin.stats().onJoin(player);
 
         // NPCs müssen für den Spieler neu gespawnt werden, sonst bleiben sie unsichtbar
         plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
-            if (player.isOnline()) {
-                plugin.reconnect().onJoin(player);
+            if (!player.isOnline() || plugin.reconnect().onJoin(player)) {
+                return;
+            }
+            Arena arena = plugin.arenas().arenaOf(player);
+            GamePlayer participant = arena == null ? null : arena.participant(player.getUniqueId());
+            if (participant != null && !participant.alive()) {
+                arena.resumeDead(participant, player);
+            } else if (arena == null) {
+                plugin.cleanup().restoreKept(player);
             }
         }, 20L);
     }
@@ -37,6 +44,7 @@ public final class ConnectionListener implements Listener {
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
+        plugin.stats().onQuit();
         Arena arena = plugin.arenas().arenaOf(player);
         if (arena == null) {
             return;

@@ -20,6 +20,7 @@ public final class SignManager {
     private final MurderPlugin plugin;
 
     private final Map<Location, String> signs = new LinkedHashMap<>();
+    private final List<Map<?, ?>> waiting = new ArrayList<>();
 
     public SignManager(MurderPlugin plugin) {
         this.plugin = plugin;
@@ -28,6 +29,7 @@ public final class SignManager {
     @SuppressWarnings("unchecked")
     public void load() {
         signs.clear();
+        waiting.clear();
         List<?> raw = plugin.configs().arenas().getList("signs", List.of());
         for (Object entry : raw) {
             if (!(entry instanceof Map<?, ?> map)) {
@@ -37,12 +39,21 @@ public final class SignManager {
             Object arena = map.get("arena");
             if (location != null && arena != null) {
                 signs.put(location, String.valueOf(arena));
+            } else if (arena != null && Locations.worldName(map.get("location")) != null) {
+                waiting.add(map);
             }
         }
     }
 
+    public void resolve() {
+        waiting.removeIf(map -> {
+            Location location = Locations.fromMap(map.get("location"));
+            return location != null && signs.put(location, String.valueOf(map.get("arena"))) == null;
+        });
+    }
+
     public void save() {
-        List<Map<String, Object>> list = new ArrayList<>();
+        List<Map<?, ?>> list = new ArrayList<>(waiting);
         for (Map.Entry<Location, String> entry : signs.entrySet()) {
             Map<String, Object> map = new LinkedHashMap<>();
             map.put("location", Locations.toMap(entry.getKey()));

@@ -4,6 +4,7 @@ import dev.paperstream.murder.MurderPlugin;
 import dev.paperstream.murder.game.Arena;
 import dev.paperstream.murder.game.GamePlayer;
 import dev.paperstream.murder.game.GameState;
+import dev.paperstream.murder.game.GameType;
 import dev.paperstream.murder.game.Role;
 import org.bukkit.entity.Player;
 
@@ -63,6 +64,11 @@ public final class MurderMysteryAPI {
     public static GameState getState(String arena) {
         Arena found = plugin().arenas().get(arena);
         return found == null ? null : found.state();
+    }
+
+    public static GameType getMode(String arena) {
+        Arena found = plugin().arenas().get(arena);
+        return found == null ? null : found.type();
     }
 
     public static boolean join(Player player, String arena) {

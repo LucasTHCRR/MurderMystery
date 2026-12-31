@@ -14,6 +14,8 @@ public final class GamePlayer {
     private final PlayerSnapshot snapshot;
 
     private Role role;
+    private Role startRole;
+    private long respawnAt;
     private boolean alive = true;
     private boolean spectator;
     private int gold;
@@ -66,6 +68,22 @@ public final class GamePlayer {
 
     public void role(Role role) {
         this.role = role;
+    }
+
+    public Role startRole() {
+        return startRole;
+    }
+
+    public void startRole(Role startRole) {
+        this.startRole = startRole;
+    }
+
+    public long respawnAt() {
+        return respawnAt;
+    }
+
+    public void respawnAt(long respawnAt) {
+        this.respawnAt = respawnAt;
     }
 
     public boolean alive() {

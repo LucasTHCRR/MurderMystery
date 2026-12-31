@@ -49,6 +49,7 @@ public final class Arena implements Overridable {
     private final List<Location> spawns = new ArrayList<>();
     private final List<Location> goldSpawns = new ArrayList<>();
     private final List<Location> potionStations = new ArrayList<>();
+    private final dev.paperstream.murder.util.PendingLocations pending = new dev.paperstream.murder.util.PendingLocations();
     private Location spectatorSpawn;
     private Location lobby;
     private Location altar;
@@ -68,6 +69,13 @@ public final class Arena implements Overridable {
     private int endingLeft;
     private long roundStart;
     private WinChecker.Result result = WinChecker.Result.NONE;
+    private GameType roundType;
+    private final Map<UUID, UUID> targets = new java.util.HashMap<>();
+    private String winnerName = "-";
+    private boolean recording;
+    private int recordedPlayers;
+    private boolean roundPlayed;
+    private boolean resetting;
     private String lastMurdererName = "-";
     private String lastDetectiveName = "-";
     private String replayId;
@@ -126,6 +134,30 @@ public final class Arena implements Overridable {
 
     public GameState state() {
         return state;
+    }
+
+    public GameType type() {
+        if (roundType != null) {
+            return roundType;
+        }
+        GameType parsed = GameType.parse(plugin.settings().getString(this, "game-mode", "CLASSIC"));
+        return parsed == null ? GameType.CLASSIC : parsed;
+    }
+
+    public Map<UUID, UUID> targets() {
+        return targets;
+    }
+
+    public String winnerName() {
+        return winnerName;
+    }
+
+    public boolean weaponsGiven() {
+        return weaponsGiven;
+    }
+
+    public boolean resetting() {
+        return resetting;
     }
 
     public void state(GameState state) {
@@ -462,33 +494,83 @@ public final class Arena implements Overridable {
         makeSpectator(participant, player);
         plugin.msg().send(player, "spectator-joined");
         plugin.boards().apply(player, this);
+        refreshVisibility();
+    }
+
+    // Wer nach Ablauf der Wartezeit zurückkommt, schaut den Rest der Runde zu
+    public void resumeDead(GamePlayer participant, Player player) {
+        boolean guest = participant.spectator();
+        makeSpectator(participant, player);
+        participant.spectator(guest);
+        plugin.boards().apply(player, this);
+    }
+
+    public void refreshVisibility() {
+        boolean hide = state == GameState.RUNNING
+                && plugin.settings().getBoolean(this, "spectator.hidden-from-alive", true)
+                && !plugin.settings().getBoolean(this, "nametags.hide-in-death-messages", false);
+        List<Player> online = onlinePlayers();
+        for (Player viewer : online) {
+            boolean viewerAlive = isPlaying(viewer);
+            for (Player other : online) {
+                if (viewer.equals(other)) {
+                    continue;
+                }
+                if (hide && viewerAlive && !isPlaying(other)) {
+                    viewer.hidePlayer(plugin, other);
+                } else {
+                    viewer.showPlayer(plugin, other);
+                }
+            }
+        }
+    }
+
+    private boolean isPlaying(Player player) {
+        GamePlayer participant = participant(player.getUniqueId());
+        return participant != null && participant.alive() && !participant.spectator();
+    }
+
+    void ghost(Player player) {
+        PlayerSnapshot.wipe(player);
+        player.setGameMode(GameMode.SPECTATOR);
     }
 
     private void makeSpectator(GamePlayer participant, Player player) {
         participant.spectator(true);
         participant.alive(false);
-        PlayerSnapshot.wipe(player);
-        player.setGameMode(GameMode.SPECTATOR);
+        ItemStack[] kept = participant.role() != null
+                && plugin.settings().getBoolean(this, "extras.keep-items-on-death", false)
+                ? player.getInventory().getContents().clone() : null;
+        ghost(player);
+        if (kept != null) {
+            player.getInventory().setContents(kept);
+        }
         if (spectatorSpawn != null) {
             player.teleport(spectatorSpawn);
         }
         if (plugin.settings().getBoolean(this, "spectator.fly", true)) {
             player.setAllowFlight(true);
             player.setFlying(true);
+            double speed = plugin.settings().getDouble(this, "spectator.speed", 2D);
+            player.setFlySpeed((float) Math.max(0D, Math.min(1D, speed / 10D)));
         }
 
         player.sendMessage(plugin.msg().get(player, "spectator-controls", Ph.none())
                 .clickEvent(ClickEvent.runCommand("/murder leave")));
         plugin.nametags().apply(this, player);
+        refreshVisibility();
     }
 
     public void startCountdown(boolean forced) {
-        if (state == GameState.RUNNING || state == GameState.ENDING) {
+        if (state == GameState.RUNNING || state == GameState.ENDING || resetting) {
             return;
         }
         state(GameState.COUNTDOWN);
         countdown = forced ? 3 : countdownTime();
         broadcast("countdown-start", Ph.of("seconds", countdown));
+        if ("COUNTDOWN".equalsIgnoreCase(plugin.settings().getString(this, "replay.record-from", "GAME_START"))) {
+            autoRecord();
+        }
         ensureTicker();
     }
 
@@ -498,17 +580,22 @@ public final class Arena implements Overridable {
         }
         state(GameState.WAITING);
         countdown = 0;
+        stopRecording(false);
         broadcast("countdown-cancelled");
     }
 
     public void start() {
-        if (state == GameState.RUNNING || state == GameState.ENDING) {
+        if (state == GameState.RUNNING || state == GameState.ENDING || resetting) {
             return;
         }
         if (spawns.isEmpty()) {
             plugin.getLogger().warning("Arena " + name + " has no spawn points - cannot start");
             return;
         }
+        roundType = type();
+        roundPlayed = true;
+        winnerName = "-";
+        plugin.corpses().removeArena(name);
         state(GameState.RUNNING);
         weaponsGiven = false;
         revealed = false;
@@ -531,7 +618,7 @@ public final class Arena implements Overridable {
 
         plugin.roles().assign(this);
         assignAliases(playing);
-        lastMurdererName = namesOf(playing, Role.MURDERER);
+        lastMurdererName = namesOf(playing, roundType == GameType.INFECTION ? Role.INFECTED : Role.MURDERER);
         lastDetectiveName = namesOf(playing, Role.DETECTIVE);
 
         for (GamePlayer participant : playing) {
@@ -542,15 +629,7 @@ public final class Arena implements Overridable {
             participant.alive(true);
             participant.resetJoinTime();
             plugin.votes().clear(participant.uuid());
-            PlayerSnapshot.wipe(player);
-            player.setGameMode(GameMode.ADVENTURE);
-            player.teleport(nextSpawn());
-            participant.lastSafeLocation(player.getLocation());
-            player.getInventory().clear();
-            ItemStack mapItem = map.item();
-            if (mapItem != null) {
-                player.getInventory().setItem(plugin.items().slot("map", 7), mapItem);
-            }
+            enter(participant, player);
             announceRole(participant, player);
             plugin.nametags().apply(this, player);
         }
@@ -558,26 +637,75 @@ public final class Arena implements Overridable {
         if (name.equalsIgnoreCase(plugin.votes().forced() == null ? "" : plugin.votes().forced())) {
             plugin.votes().force(null);
         }
+        plugin.modes().start(this, playing);
+        refreshVisibility();
         gold.fill();
         plugin.kali().startRound(this);
         plugin.potions().startRound(this);
         plugin.sounds().play(onlinePlayers(), "game-start");
         broadcast("game-start");
+        broadcast("mode-info", Ph.of("mode", plugin.msg().rawString(roundType.messageKey()),
+                "description", plugin.msg().rawString(roundType.messageKey() + "-info")));
         int delay = plugin.settings().getInt(this, "roles.weapon-delay", 15);
         if (delay > 0) {
-            broadcast("weapons-soon", Ph.of("seconds", delay));
+            broadcast(modeKey("weapons-soon"), Ph.of("seconds", delay));
         } else {
             handOutWeapons();
         }
         broadcast("map-info", Ph.of("map", displayName(), "author", author()));
         plugin.boards().refresh(this);
 
-        if (plugin.settings().feature("replays")
+        if (recording && recordedPlayers != playerCount()) {
+            // Später Beigetretene fehlen sonst in der Aufnahme
+            stopRecording(false);
+        }
+        autoRecord();
+        ensureTicker();
+    }
+
+    private String modeKey(String base) {
+        return type().classic() ? base : base + "-" + type().key();
+    }
+
+    void enter(GamePlayer participant, Player player) {
+        PlayerSnapshot.wipe(player);
+        player.setGameMode(GameMode.ADVENTURE);
+        player.teleport(nextSpawn());
+        participant.lastSafeLocation(player.getLocation());
+        ItemStack mapItem = map.item();
+        if (mapItem != null) {
+            player.getInventory().setItem(plugin.items().slot("map", 7), mapItem);
+        }
+    }
+
+    private void autoRecord() {
+        if (!recording && plugin.settings().feature("replays")
                 && plugin.settings().getBoolean(this, "replay.auto-record", true)
                 && playerCount() >= plugin.settings().getInt(this, "replay.min-players", 4)) {
-            replayId = plugin.replays().startRecording(this);
+            record();
         }
-        ensureTicker();
+    }
+
+    public String record() {
+        if (recording) {
+            return replayId;
+        }
+        replayId = plugin.replays().startRecording(this);
+        recording = replayId != null;
+        recordedPlayers = playerCount();
+        return replayId;
+    }
+
+    public boolean stopRecording(boolean save) {
+        if (!recording) {
+            return false;
+        }
+        recording = false;
+        plugin.replays().stopRecording(replayId, save);
+        if (!save) {
+            replayId = null;
+        }
+        return true;
     }
 
     private void assignAliases(List<GamePlayer> playing) {
@@ -627,23 +755,29 @@ public final class Arena implements Overridable {
             if (player == null || !participant.alive() || participant.spectator()) {
                 continue;
             }
-            if (participant.role() == Role.MURDERER || participant.role() == Role.DETECTIVE) {
+            if (participant.role() != null && participant.role() != Role.INNOCENT) {
                 equip(participant, player);
                 plugin.msg().send(player, "weapon-received-" + participant.role().lower());
             }
         }
     }
 
-    private void equip(GamePlayer participant, Player player) {
-        if (participant.role() == Role.MURDERER) {
+    void equip(GamePlayer participant, Player player) {
+        Role role = participant.role();
+        if (role != null && role.isKiller()) {
             Material skin = plugin.stats().equippedMaterial(participant.uuid(), "knife");
             player.getInventory().setItem(plugin.items().slot("knife", 0), plugin.items().knife(skin));
-        } else if (participant.role() == Role.DETECTIVE) {
+        } else if (role == Role.DETECTIVE || role == Role.SURVIVOR) {
             giveBow(participant, false);
+        }
+        if (role == Role.INFECTED) {
+            player.getInventory().setHelmet(plugin.items().build("infected-helmet", Material.ZOMBIE_HEAD));
+        } else if (role == Role.ASSASSIN) {
+            plugin.modes().giveTargetItems(this, participant);
         }
     }
 
-    private void announceRole(GamePlayer participant, Player player) {
+    void announceRole(GamePlayer participant, Player player) {
         Role role = participant.role();
         if (role == null) {
             return;
@@ -681,7 +815,8 @@ public final class Arena implements Overridable {
     }
 
     public void dropDetectiveBow(Location location) {
-        if (!plugin.settings().getBoolean(this, "bow.detective-bow-drops", true)) {
+        if (!plugin.settings().getBoolean(this, "bow.detective-bow-drops", true)
+                || !plugin.settings().getBoolean(this, "extras.detective-bow-drops", true)) {
             return;
         }
         if (location == null || location.getWorld() == null) {
@@ -695,6 +830,10 @@ public final class Arena implements Overridable {
         Tags.tag(item, name, Tags.KIND_BOW);
         broadcast("bow-dropped");
         plugin.sounds().playAt(location, "bow-dropped");
+        int seconds = plugin.settings().getInt(this, "bow.drop-seconds", 0);
+        if (seconds > 0) {
+            plugin.getServer().getScheduler().runTaskLater(plugin, item::remove, seconds * 20L);
+        }
     }
 
     private Location bowDropLocation(Location death, boolean hazard) {
@@ -758,7 +897,7 @@ public final class Arena implements Overridable {
         if (participant == null || !participant.alive() || participant.spectator()) {
             return true;
         }
-        if (participant.role() == Role.MURDERER) {
+        if (participant.role() == null || participant.role().isKiller()) {
             plugin.msg().send(player, "murderer-no-bow");
             return true;
         }
@@ -786,6 +925,10 @@ public final class Arena implements Overridable {
         if (killEvent.isCancelled()) {
             return;
         }
+        if (type() == GameType.INFECTION) {
+            plugin.modes().infect(this, victim, killer, messageKey);
+            return;
+        }
         victim.alive(false);
         Location deathLocation = player != null ? player.getLocation().clone() : null;
         victim.deathLocation(deathLocation);
@@ -810,14 +953,7 @@ public final class Arena implements Overridable {
             plugin.stats().playDeathEffect(victim.uuid(), deathLocation);
         }
 
-        if (killer != null) {
-            GamePlayer killerPlayer = participant(killer.getUniqueId());
-            if (killerPlayer != null) {
-                killerPlayer.addKill();
-                plugin.stats().addKill(killer.getUniqueId());
-                plugin.rewards().onKill(killer);
-            }
-        }
+        creditKill(killer);
         if (victim.role() == Role.MURDERER) {
             broadcast("murderer-killed");
             plugin.sounds().play(onlinePlayers(), "murderer-killed");
@@ -839,10 +975,20 @@ public final class Arena implements Overridable {
         checkWin();
     }
 
+    void creditKill(Player killer) {
+        GamePlayer killerPlayer = killer == null ? null : participant(killer.getUniqueId());
+        if (killerPlayer != null) {
+            killerPlayer.addKill();
+            plugin.stats().addKill(killer.getUniqueId());
+            plugin.rewards().onKill(killer);
+        }
+    }
+
     public void checkWin() {
         if (state != GameState.RUNNING) {
             return;
         }
+        plugin.modes().repair(this);
         WinChecker.Result outcome = WinChecker.check(this);
         if (outcome != WinChecker.Result.NONE) {
             end(outcome);
@@ -854,17 +1000,24 @@ public final class Arena implements Overridable {
             return;
         }
         this.result = outcome;
+        if (outcome == WinChecker.Result.ASSASSIN) {
+            winnerName = namesOf(aliveOf(Role.ASSASSIN), Role.ASSASSIN);
+        }
         state(GameState.ENDING);
+        refreshVisibility();
         plugin.getServer().getPluginManager().callEvent(new dev.paperstream.murder.api.event.MurderGameEndEvent(name, outcome));
         endingLeft = plugin.settings().getInt(this, "ending-time", 10);
 
         if (outcome != WinChecker.Result.ABORTED) {
             switch (outcome) {
-                case INNOCENTS -> broadcast("win-innocents");
-                case MURDERERS -> broadcast("win-murderers");
+                case INNOCENTS -> broadcast(modeKey("win-innocents"));
+                case MURDERERS -> broadcast(modeKey("win-murderers"));
+                case ASSASSIN -> broadcast("win-assassin", Ph.of("player", winnerName));
                 default -> broadcast("win-nobody");
             }
-            broadcast("was-the-murderer", Ph.of("player", lastMurdererName));
+            if (type() != GameType.ASSASSINS) {
+                broadcast(modeKey("was-the-murderer"), Ph.of("player", lastMurdererName));
+            }
             if (!"-".equals(lastDetectiveName)) {
                 broadcast("was-the-detective", Ph.of("player", lastDetectiveName));
             }
@@ -874,8 +1027,8 @@ public final class Arena implements Overridable {
             plugin.stats().onRoundEnd(this, outcome);
         }
 
-        if (replayId != null) {
-            plugin.replays().stopRecording(replayId, true);
+        if (!"ENDING_DONE".equalsIgnoreCase(plugin.settings().getString(this, "replay.record-until", "GAME_END"))) {
+            stopRecording(true);
         }
         plugin.boards().refresh(this);
     }
@@ -889,14 +1042,12 @@ public final class Arena implements Overridable {
             if (player == null) {
                 continue;
             }
-            boolean won = switch (outcome) {
-                case INNOCENTS -> participant.role() != Role.MURDERER;
-                case MURDERERS -> participant.role() == Role.MURDERER;
-                default -> false;
-            };
+            boolean won = participant.role() == null
+                    ? outcome == WinChecker.Result.INNOCENTS : WinChecker.won(this, participant, outcome);
             player.showTitle(Title.title(
                     plugin.msg().get(player, won ? "win-title-innocents" : "win-title-murderers", Ph.none()),
-                    plugin.msg().get(player, "win-subtitle", Ph.of("murderer", lastMurdererName)),
+                    plugin.msg().get(player, modeKey("win-subtitle"),
+                            Ph.of("murderer", lastMurdererName, "winner", winnerName)),
                     Title.Times.times(Duration.ofMillis(300), Duration.ofSeconds(3), Duration.ofMillis(500))));
             plugin.sounds().play(player, won ? "win" : "lose");
         }
@@ -934,23 +1085,53 @@ public final class Arena implements Overridable {
         if (announce && state == GameState.RUNNING) {
             broadcast("game-stopped");
         }
-        if (replayId != null) {
-            plugin.replays().stopRecording(replayId, false);
-            replayId = null;
-        }
+        stopRecording(false);
         reset();
     }
 
     public void reset() {
+        if (resetting) {
+            return;
+        }
+        stopRecording(false);
         plugin.cleanup().resetArena(this);
+        targets.clear();
+        roundType = null;
+        boolean played = roundPlayed;
+        roundPlayed = false;
         result = WinChecker.Result.NONE;
         countdown = 0;
         timeLeft = 0;
         endingLeft = 0;
         replayId = null;
         spawnRotation = 0;
-        state(enabled ? GameState.WAITING : GameState.DISABLED);
         stopTicker();
+        if (played && plugin.worldReset().copies(this)) {
+            resetting = true;
+            state(GameState.DISABLED);
+            plugin.worldReset().copy(this, () -> {
+                resetting = false;
+                state(enabled ? GameState.WAITING : GameState.DISABLED);
+            });
+            return;
+        }
+        state(enabled ? GameState.WAITING : GameState.DISABLED);
+    }
+
+    public List<Location> locationsIn(org.bukkit.World world) {
+        List<Location> all = new ArrayList<>(spawns);
+        all.addAll(goldSpawns);
+        all.addAll(potionStations);
+        all.add(spectatorSpawn);
+        all.add(lobby);
+        all.add(altar);
+        all.removeIf(location -> location == null || !location.isWorldLoaded()
+                || !world.equals(location.getWorld()));
+        return all;
+    }
+
+    public void invalidateMap() {
+        map.invalidate();
     }
 
     public void ensureTicker() {
@@ -974,6 +1155,10 @@ public final class Arena implements Overridable {
         try {
             plugin.zones().tick(this);
             plugin.boards().tickFast(this);
+            int every = Math.max(1, plugin.configs().scoreboard().getInt("sidebar.update-ticks", 20) / 5);
+            if (tickCounter % every == 0) {
+                plugin.boards().refresh(this);
+            }
         } catch (Exception exception) {
             plugin.getLogger().warning("Ticker error in arena " + name + ": " + exception.getMessage());
         }
@@ -1003,7 +1188,6 @@ public final class Arena implements Overridable {
             default -> {
             }
         }
-        plugin.boards().refresh(this);
     }
 
     private void tickCountdown() {
@@ -1028,6 +1212,7 @@ public final class Arena implements Overridable {
             handOutWeapons();
         }
         tickEndgame();
+        plugin.modes().tick(this);
         gold.tick();
         plugin.kali().tick(this);
         plugin.potions().tick(this);
@@ -1038,7 +1223,7 @@ public final class Arena implements Overridable {
             timeLeft--;
             if (timeLeft <= 0) {
                 broadcast("time-over");
-                end(WinChecker.onTimeOver());
+                end(WinChecker.onTimeOver(this));
                 return;
             }
         }
@@ -1065,8 +1250,9 @@ public final class Arena implements Overridable {
 
     private void tickEndgame() {
         int revealAt = plugin.settings().getInt(this, "extras.reveal-at-survivors", 2);
-        int speedAt = plugin.settings().getInt(this, "extras.murderer-speed-at-survivors", 1);
-        int survivors = aliveOf(Role.INNOCENT).size() + aliveOf(Role.DETECTIVE).size();
+        int speedAt = plugin.settings().getInt(this, "extras.murderer-speed-at-survivors", 0);
+        int survivors = type() == GameType.ASSASSINS ? aliveOf(Role.ASSASSIN).size()
+                : aliveOf(Role.INNOCENT).size() + aliveOf(Role.DETECTIVE).size() + aliveOf(Role.SURVIVOR).size();
         if (revealAt > 0 && survivors <= revealAt) {
             if (!revealed) {
                 revealed = true;
@@ -1103,6 +1289,7 @@ public final class Arena implements Overridable {
             broadcast("next-round", Ph.of("seconds", endingLeft));
         }
         if (endingLeft <= 0) {
+            stopRecording(true);
             offerReplay();
             for (Player player : onlinePlayers()) {
                 leave(player, true);
@@ -1158,30 +1345,13 @@ public final class Arena implements Overridable {
         forcedDetectives = section.getInt("detectives", -1);
         overrides = section.getConfigurationSection("overrides");
 
-        spawns.clear();
-        for (Object raw : section.getList("spawns", List.of())) {
-            Location location = Locations.fromMap(raw);
-            if (location != null) {
-                spawns.add(location);
-            }
-        }
-        goldSpawns.clear();
-        for (Object raw : section.getList("gold", List.of())) {
-            Location location = Locations.fromMap(raw);
-            if (location != null) {
-                goldSpawns.add(location);
-            }
-        }
-        potionStations.clear();
-        for (Object raw : section.getList("potion-stations", List.of())) {
-            Location location = Locations.fromMap(raw);
-            if (location != null) {
-                potionStations.add(location);
-            }
-        }
-        spectatorSpawn = Locations.fromMap(section.get("spectator"));
-        lobby = Locations.fromMap(section.get("lobby"));
-        altar = Locations.fromMap(section.get("altar"));
+        pending.clear();
+        pending.readAll(section, "spawns", spawns);
+        pending.readAll(section, "gold", goldSpawns);
+        pending.readAll(section, "potion-stations", potionStations);
+        spectatorSpawn = pending.read(section, "spectator");
+        lobby = pending.read(section, "lobby");
+        altar = pending.read(section, "altar");
 
         ConfigurationSection boundsSection = section.getConfigurationSection("bounds");
         bounds = Cuboid.fromSection(boundsSection, boundsSection == null ? null : boundsSection.getString("world"));
@@ -1212,6 +1382,15 @@ public final class Arena implements Overridable {
         state = enabled ? GameState.WAITING : GameState.DISABLED;
     }
 
+    public void resolve() {
+        pending.resolveAll("spawns", spawns);
+        pending.resolveAll("gold", goldSpawns);
+        pending.resolveAll("potion-stations", potionStations);
+        spectatorSpawn = pending.resolve("spectator", spectatorSpawn);
+        lobby = pending.resolve("lobby", lobby);
+        altar = pending.resolve("altar", altar);
+    }
+
     public void save(ConfigurationSection section) {
         section.set("enabled", enabled);
         section.set("displayname", displayName);
@@ -1224,27 +1403,13 @@ public final class Arena implements Overridable {
         section.set("murderers", forcedMurderers == 0 ? null : forcedMurderers);
         section.set("detectives", forcedDetectives < 0 ? null : forcedDetectives);
 
-        List<Map<String, Object>> spawnList = new ArrayList<>();
-        for (Location location : spawns) {
-            spawnList.add(Locations.toMap(location));
-        }
-        section.set("spawns", spawnList);
-
-        List<Map<String, Object>> goldList = new ArrayList<>();
-        for (Location location : goldSpawns) {
-            goldList.add(Locations.toMap(location));
-        }
-        section.set("gold", goldList);
-
-        List<Map<String, Object>> potionList = new ArrayList<>();
-        for (Location location : potionStations) {
-            potionList.add(Locations.toMap(location));
-        }
+        section.set("spawns", pending.toSave("spawns", spawns));
+        section.set("gold", pending.toSave("gold", goldSpawns));
+        List<Object> potionList = pending.toSave("potion-stations", potionStations);
         section.set("potion-stations", potionList.isEmpty() ? null : potionList);
-
-        section.set("spectator", spectatorSpawn == null ? null : Locations.toMap(spectatorSpawn));
-        section.set("lobby", lobby == null ? null : Locations.toMap(lobby));
-        section.set("altar", altar == null ? null : Locations.toMap(altar));
+        section.set("spectator", pending.toSave("spectator", spectatorSpawn));
+        section.set("lobby", pending.toSave("lobby", lobby));
+        section.set("altar", pending.toSave("altar", altar));
         section.set("bounds", bounds == null ? null : bounds.toMap(true));
 
         if (overrides != null && !overrides.getKeys(false).isEmpty()) {

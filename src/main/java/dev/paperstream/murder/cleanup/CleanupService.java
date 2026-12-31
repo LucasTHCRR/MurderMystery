@@ -23,6 +23,7 @@ import java.util.List;
 public final class CleanupService {
 
     private final MurderPlugin plugin;
+    private final java.util.Map<java.util.UUID, PlayerSnapshot> kept = new java.util.HashMap<>();
 
     public CleanupService(MurderPlugin plugin) {
         this.plugin = plugin;
@@ -40,9 +41,15 @@ public final class CleanupService {
         });
 
         removed += runCounting("entities", () -> removeEntities(arena));
-        run("corpses", () -> plugin.corpses().removeAll());
+        run("corpses", () -> {
+            if (plugin.settings().getBoolean(arena, "corpses.remove-on-round-end", true)) {
+                plugin.corpses().removeArena(arena.name());
+            }
+        });
 
         run("blocks", () -> {
+            plugin.worldReset().restore(arena, start
+                    + Math.max(1, plugin.settings().getInt(arena, "cleanup.timeout-seconds", 10)) * 1000L);
             if (plugin.settings().getBoolean(arena, "cleanup.reset-weather", true)
                     && arena.bounds() != null && arena.bounds().world() != null) {
                 World world = plugin.getServer().getWorld(arena.bounds().world());
@@ -58,6 +65,8 @@ public final class CleanupService {
                 Player player = participant.player();
                 if (player != null) {
                     resetPlayer(arena, participant, player);
+                } else {
+                    keepSnapshot(participant);
                 }
             }
         });
@@ -79,6 +88,29 @@ public final class CleanupService {
         plugin.getLogger().fine("Arena " + arena.name() + " reset in " + ms + "ms (" + removed + " entities)");
     }
 
+    // Wer offline ist, bekommt sein Inventar beim nächsten Betreten zurück
+    public void keepSnapshot(GamePlayer participant) {
+        kept.put(participant.uuid(), participant.snapshot());
+    }
+
+    public void restoreKept(Player player) {
+        PlayerSnapshot snapshot = kept.remove(player.getUniqueId());
+        if (snapshot == null) {
+            return;
+        }
+        restore(null, snapshot, player);
+        Location target = plugin.arenas().exitOrLobby(player);
+        if (target != null) {
+            player.teleport(target);
+        }
+    }
+
+    private void restore(Arena arena, PlayerSnapshot snapshot, Player player) {
+        snapshot.restore(player,
+                plugin.settings().getBoolean(arena, "cleanup.restore-inventories", true),
+                plugin.settings().getBoolean(arena, "cleanup.clear-potion-effects", true));
+    }
+
     public void resetPlayer(Arena arena, GamePlayer participant, Player player) {
         try {
             plugin.kali().clearPlayer(participant.uuid(), player);
@@ -93,7 +125,8 @@ public final class CleanupService {
                 online.showPlayer(plugin, player);
                 player.showPlayer(plugin, online);
             }
-            participant.snapshot().restore(player);
+            restore(arena, participant.snapshot(), player);
+            plugin.cooldowns().setSeconds(participant.uuid(), "auto-join", 3);
             Location target = arena.state() == dev.paperstream.murder.game.GameState.DISABLED
                     ? plugin.arenas().exitOrLobby(player)
                     : plugin.arenas().exitOrLobby(player);
@@ -132,7 +165,8 @@ public final class CleanupService {
             boolean remove = switch (entity) {
                 case Item item -> ours || (!onlyTagged
                         && plugin.settings().getBoolean(arena, "cleanup.remove-dropped-items", true));
-                case AbstractArrow arrow -> plugin.settings().getBoolean(arena, "cleanup.remove-arrows", true);
+                case AbstractArrow arrow -> plugin.settings().getBoolean(arena, arrow.isInBlock()
+                        ? "cleanup.remove-arrows-in-blocks" : "cleanup.remove-arrows", true);
                 case Projectile projectile -> ours;
                 case ExperienceOrb orb -> plugin.settings()
                         .getBoolean(arena, "cleanup.remove-experience-orbs", true);

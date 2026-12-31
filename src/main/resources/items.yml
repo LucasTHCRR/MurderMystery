@@ -2,7 +2,7 @@
 #  MurderMystery - every item in one place
 #  Author: LucasTHCR  |  dc.gg/paperstream
 # ============================================================
-config-version: 1
+version: 2
 
 knife:
   material: IRON_SWORD
@@ -42,6 +42,20 @@ map:
     - "&7Shows where you are"
     - "&7and, near the end, everyone else"
   slot: 7
+
+infected-helmet:
+  material: ZOMBIE_HEAD
+  name: "&2Infected"
+
+target:
+  material: PLAYER_HEAD
+  name: "&fTarget: &c%player%"
+  slot: 4
+
+target-compass:
+  material: COMPASS
+  name: "&fTracks &c%player%"
+  slot: 3
 
 wand:
   material: GOLDEN_AXE

@@ -87,22 +87,44 @@ public final class CombatListener implements Listener {
     }
 
     private void handleKnifeHit(Arena arena, GamePlayer shooter, Player attacker, GamePlayer victim) {
-        if (shooter.role() != Role.MURDERER) {
+        if (shooter.role() == null || !shooter.role().isKiller()) {
             return;
         }
         ItemStack hand = attacker.getInventory().getItemInMainHand();
         if (!"knife".equals(Tags.read(hand, Tags.ROLE_ITEM))) {
             return;
         }
-        if (victim.role() == Role.MURDERER) {
+        if (!mayHit(arena, shooter, attacker, victim)) {
             return;
         }
         plugin.sounds().play(attacker, "kill");
-        arena.kill(victim, attacker, "death-by-murderer");
+        arena.kill(victim, attacker, knifeMessage(arena));
+    }
+
+    private boolean mayHit(Arena arena, GamePlayer shooter, Player attacker, GamePlayer victim) {
+        if (plugin.modes().mayHit(arena, shooter, victim)) {
+            return true;
+        }
+        if (arena.type() == GameType.ASSASSINS
+                && plugin.cooldowns().tryUse(shooter.uuid(), "wrong-target", 1500L)) {
+            plugin.msg().send(attacker, "assassin-wrong-target");
+        }
+        return false;
+    }
+
+    private String knifeMessage(Arena arena) {
+        return arena.type() == GameType.ASSASSINS ? "death-by-assassin" : "death-by-murderer";
     }
 
     private void handleArrowHit(Arena arena, GamePlayer shooter, Player attacker,
                                 GamePlayer victim, Player victimPlayer) {
+        if (!arena.type().classic()) {
+            if (mayHit(arena, shooter, attacker, victim)) {
+                plugin.sounds().play(attacker, "kill");
+                arena.kill(victim, attacker, "death-by-bow");
+            }
+            return;
+        }
         if (victim.role() == Role.MURDERER) {
             if (shooter.role() == Role.MURDERER) {
                 return;
@@ -144,10 +166,17 @@ public final class CombatListener implements Listener {
         if (plugin.kali().hasInfiniteBow(player.getUniqueId())) {
             return;
         }
-        if (participant.role() != Role.DETECTIVE) {
+        int seconds;
+        if (participant.role() == Role.DETECTIVE) {
+            seconds = plugin.settings().getInt(arena, "bow.arrow-regen-seconds", 5);
+        } else if (participant.role() == Role.SURVIVOR) {
+            seconds = plugin.settings().getInt(arena, "modes.infection.arrow-regen-seconds", 8);
+        } else {
             return;
         }
-        int seconds = plugin.settings().getInt(arena, "bow.arrow-regen-seconds", 5);
+        if (seconds <= 0) {
+            return;
+        }
         long round = arena.roundStart();
         plugin.cooldowns().setSeconds(player.getUniqueId(), COOLDOWN_ARROW, seconds);
         plugin.getServer().getScheduler().runTaskLater(plugin, () -> regenerateArrow(arena, player, round), seconds * 20L);
@@ -159,10 +188,14 @@ public final class CombatListener implements Listener {
         }
         GamePlayer participant = arena.participant(player.getUniqueId());
         if (participant == null || !participant.alive() || participant.spectator()
-                || participant.role() != Role.DETECTIVE) {
+                || participant.role() != Role.DETECTIVE && participant.role() != Role.SURVIVOR) {
             return;
         }
-        player.getInventory().setItem(plugin.items().slot("arrow", 9), plugin.items().arrow());
+        int slot = plugin.items().slot("arrow", 9);
+        ItemStack left = player.getInventory().getItem(slot);
+        if (participant.role() == Role.DETECTIVE || left == null || left.getType().isAir()) {
+            player.getInventory().setItem(slot, plugin.items().arrow());
+        }
         plugin.msg().send(player, "arrow-regen");
         plugin.sounds().play(player, "arrow-ready");
     }
@@ -182,7 +215,9 @@ public final class CombatListener implements Listener {
         }
         if (event.getHitBlock() != null && Tags.isTagged(arrow)) {
 
-            plugin.getServer().getScheduler().runTaskLater(plugin, arrow::remove, 100L);
+            if (plugin.settings().getBoolean(null, "cleanup.remove-arrows-in-blocks", true)) {
+                plugin.getServer().getScheduler().runTaskLater(plugin, arrow::remove, 100L);
+            }
         }
     }
 
@@ -220,7 +255,7 @@ public final class CombatListener implements Listener {
             return true;
         }
         GamePlayer participant = arena.participant(player.getUniqueId());
-        if (participant == null || participant.role() != Role.MURDERER || !participant.alive()) {
+        if (participant == null || !canThrow(arena, participant) || !participant.alive()) {
             return true;
         }
         double cooldown = plugin.settings().getDouble(arena, "knife.throw-cooldown", 5);
@@ -240,12 +275,18 @@ public final class CombatListener implements Listener {
         return true;
     }
 
+    private boolean canThrow(Arena arena, GamePlayer participant) {
+        Role role = participant.role();
+        return role != null && role.isKiller() && (role != Role.INFECTED
+                || plugin.settings().getBoolean(arena, "modes.infection.infected-throw", false));
+    }
+
     private void launchKnife(Arena arena, Player player, ItemStack knife, long round) {
         if (arena.state() != GameState.RUNNING || arena.roundStart() != round || !player.isOnline()) {
             return;
         }
         GamePlayer participant = arena.participant(player.getUniqueId());
-        if (participant == null || !participant.alive() || participant.role() != Role.MURDERER) {
+        if (participant == null || !participant.alive() || !canThrow(arena, participant)) {
             return;
         }
         Vector velocity = player.getLocation().getDirection().multiply(1.6D);
@@ -271,9 +312,10 @@ public final class CombatListener implements Listener {
             GamePlayer victim = arena.participant(victimPlayer.getUniqueId());
             GamePlayer shooter = arena.participant(thrower.getUniqueId());
             if (victim != null && shooter != null && victim.alive() && !victim.spectator()
-                    && victim.role() != Role.MURDERER && shooter.role() == Role.MURDERER) {
+                    && shooter.role() != null && shooter.role().isKiller()
+                    && mayHit(arena, shooter, thrower, victim)) {
                 plugin.sounds().play(thrower, "kill");
-                arena.kill(victim, thrower, "death-by-murderer");
+                arena.kill(victim, thrower, knifeMessage(arena));
                 snowball.remove();
                 return;
             }

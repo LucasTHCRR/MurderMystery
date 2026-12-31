@@ -7,9 +7,12 @@ import org.bukkit.Bukkit;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 public final class AdvancedReplayService implements ReplayService {
@@ -52,8 +55,8 @@ public final class AdvancedReplayService implements ReplayService {
                 .replace("%id%", String.valueOf(System.currentTimeMillis() % 100000));
         List<Player> players = arena.onlinePlayers();
         try {
-            api.getClass().getMethod("recordReplay", String.class, Player.class, List.class)
-                    .invoke(api, id, players.isEmpty() ? null : players.get(0), players);
+            api.getClass().getMethod("recordReplay", String.class, org.bukkit.command.CommandSender.class, List.class)
+                    .invoke(api, id, null, players);
         } catch (Throwable throwable) {
             plugin.getLogger().warning("AdvancedReplay could not start the recording: " + throwable.getMessage());
             return null;
@@ -104,11 +107,116 @@ public final class AdvancedReplayService implements ReplayService {
             return false;
         }
         try {
+            String world = plugin.settings().getString(null, "replay.watch-in-world", "");
+            if (!world.isBlank()) {
+                if (Bukkit.getWorld(world) != null) {
+                    playIn(viewer, id, world);
+                    return true;
+                }
+                plugin.getLogger().warning("replay.watch-in-world: world " + world + " is not loaded.");
+            }
             api.getClass().getMethod("playReplay", String.class, Player.class).invoke(api, id, viewer);
             return true;
         } catch (Throwable throwable) {
             plugin.getLogger().warning("AdvancedReplay could not start the playback: " + throwable.getMessage());
             return false;
+        }
+    }
+
+    private void playIn(Player viewer, String id, String world) throws ReflectiveOperationException {
+        java.util.function.Consumer<Object> play = replay -> {
+            try {
+                Object data = replay.getClass().getMethod("getData").invoke(replay);
+                Map<?, ?> actions = (Map<?, ?>) data.getClass().getMethod("getActions").invoke(data);
+                for (Object list : actions.values()) {
+                    for (Object action : (List<?>) list) {
+                        move(action.getClass().getMethod("getPacketData").invoke(action), world);
+                    }
+                }
+                replay.getClass().getMethod("play", Player.class).invoke(replay, viewer);
+            } catch (ReflectiveOperationException exception) {
+                plugin.getLogger().warning("AdvancedReplay could not play in " + world + ": " + exception);
+            }
+        };
+        for (Method method : type("filesystem.saving.ReplaySaver").getMethods()) {
+            if ("load".equals(method.getName()) && method.getParameterCount() == 2) {
+                method.invoke(null, id, consumer(method.getParameterTypes()[1], play));
+                return;
+            }
+        }
+        throw new NoSuchMethodException("ReplaySaver.load");
+    }
+
+    // AdvancedReplay bringt seinen eigenen Consumer-Typ mit
+    private Object consumer(Class<?> type, java.util.function.Consumer<Object> target) {
+        if (type == java.util.function.Consumer.class) {
+            return target;
+        }
+        return java.lang.reflect.Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
+                (proxy, method, args) -> {
+                    if ("accept".equals(method.getName())) {
+                        target.accept(args[0]);
+                        return null;
+                    }
+                    return switch (method.getName()) {
+                        case "hashCode" -> System.identityHashCode(proxy);
+                        case "equals" -> proxy == args[0];
+                        default -> "MurderMystery";
+                    };
+                });
+    }
+
+    private void move(Object packet, String world) throws ReflectiveOperationException {
+        if (packet == null) {
+            return;
+        }
+        for (Class<?> type = packet.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
+            for (Field field : type.getDeclaredFields()) {
+                if (!field.getType().getSimpleName().equals("LocationData")) {
+                    continue;
+                }
+                field.setAccessible(true);
+                Object location = field.get(packet);
+                if (location != null) {
+                    Field name = location.getClass().getDeclaredField("world");
+                    name.setAccessible(true);
+                    name.set(location, world);
+                }
+            }
+        }
+    }
+
+    private Class<?> type(String name) throws ClassNotFoundException {
+        return Class.forName("me.jumper251.replay." + name, true, api.getClass().getClassLoader());
+    }
+
+    private Map<?, ?> sessions() throws ReflectiveOperationException {
+        return (Map<?, ?>) type("replaysystem.replaying.ReplayHelper").getField("replaySessions").get(null);
+    }
+
+    @Override
+    public int viewers() {
+        try {
+            return isAvailable() ? sessions().size() : 0;
+        } catch (ReflectiveOperationException exception) {
+            return 0;
+        }
+    }
+
+    @Override
+    public void tick() {
+        if (api == null || plugin.settings().getBoolean(null, "replay.speed-control", true)) {
+            return;
+        }
+        try {
+            for (Object session : new ArrayList<>(sessions().values())) {
+                Object speed = session.getClass().getMethod("getSpeed").invoke(session);
+                if (!Double.valueOf(1D).equals(speed)) {
+                    session.getClass().getMethod("setSpeed", double.class).invoke(session, 1D);
+                }
+            }
+        } catch (ReflectiveOperationException exception) {
+            plugin.getLogger().fine("Replay speed could not be locked: " + exception);
         }
     }
 
@@ -118,9 +226,12 @@ public final class AdvancedReplayService implements ReplayService {
             return;
         }
         try {
-            api.getClass().getMethod("stopPlayback", Player.class).invoke(api, viewer);
-        } catch (Throwable ignored) {
-
+            Object session = sessions().get(viewer.getName());
+            if (session != null) {
+                session.getClass().getMethod("stop").invoke(session);
+            }
+        } catch (ReflectiveOperationException exception) {
+            plugin.getLogger().warning("AdvancedReplay could not stop the playback: " + exception);
         }
     }
 
@@ -174,10 +285,10 @@ public final class AdvancedReplayService implements ReplayService {
         }
         try {
             if (isAvailable()) {
-                api.getClass().getMethod("deleteReplay", String.class).invoke(api, id);
+                type("filesystem.saving.ReplaySaver").getMethod("delete", String.class).invoke(null, id);
             }
-        } catch (Throwable ignored) {
-
+        } catch (ReflectiveOperationException exception) {
+            plugin.getLogger().warning("AdvancedReplay could not delete " + id + ": " + exception);
         }
         plugin.configs().replays().set("replays." + id, null);
         plugin.configs().save("replays.yml");

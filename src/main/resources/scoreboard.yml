@@ -6,7 +6,7 @@
 #  Max 15 sidebar lines, longer lists are cut and reported.
 #  Placeholders: see §11.2 of the concept.
 # ============================================================
-config-version: 1
+version: 2
 
 sidebar:
   enabled: true
@@ -30,7 +30,7 @@ sidebar:
     - "&fPlayers: &a%current%&7/&a%max%"
     - "&fStarting in: &a%countdown%"
     - ""
-    - "&fMode: &aClassic"
+    - "&fMode: &a%mode%"
     - "&7&m                    "
     - "&edc.gg/paperstream"
 
@@ -77,6 +77,37 @@ sidebar:
       - "&7&m                    "
       - "&edc.gg/paperstream"
 
+    survivor:
+      - "&7&m                    "
+      - "&fTime: &c%time%"
+      - "&fRole: &aSurvivor"
+      - ""
+      - "&fSurvivors: &a%survivors%"
+      - "&fInfected: &2%infected%"
+      - "&fArrow: %arrow_status%"
+      - "&7&m                    "
+      - "&edc.gg/paperstream"
+    infected:
+      - "&7&m                    "
+      - "&fTime: &c%time%"
+      - "&fRole: &2Infected"
+      - ""
+      - "&fSurvivors: &a%survivors%"
+      - "&fInfected: &2%infected%"
+      - "&fKills: &c%kills%"
+      - "&7&m                    "
+      - "&edc.gg/paperstream"
+    assassin:
+      - "&7&m                    "
+      - "&fTime: &c%time%"
+      - "&fTarget: &c%target%"
+      - ""
+      - "&fLeft: &a%alive%"
+      - "&fKills: &c%kills%"
+      - "&fKnife: %knife_status%"
+      - "&7&m                    "
+      - "&edc.gg/paperstream"
+
   spectator:
     - "&7&m                    "
     - "&7You are dead"
@@ -91,6 +122,23 @@ sidebar:
     - "&7&m                    "
     - "&fWinner: %winner%"
     - "&fMurderer was: &c%murderer%"
+    - ""
+    - "&fNext round: &a%countdown%"
+    - "&7&m                    "
+    - "&edc.gg/paperstream"
+
+  # <state>-<mode> replaces the lines of a state in that mode only
+  ending-infection:
+    - "&7&m                    "
+    - "&fWinner: %winner%"
+    - "&fFirst infected: &2%murderer%"
+    - ""
+    - "&fNext round: &a%countdown%"
+    - "&7&m                    "
+    - "&edc.gg/paperstream"
+  ending-assassins:
+    - "&7&m                    "
+    - "&fWinner: &a%winner%"
     - ""
     - "&fNext round: &a%countdown%"
     - "&7&m                    "
@@ -123,6 +171,9 @@ actionbar:
     innocent: "&6Gold: &e%gold%&7/&e%gold_needed% &8| &fTime: &c%time%"
     detective: "&9Arrow: %arrow_status% &8| &fTime: &c%time%"
     murderer: "&cKnife: %knife_status% &8| &fTime: &c%time%"
+    survivor: "&9Arrow: %arrow_status% &8| &fSurvivors: &a%survivors%"
+    infected: "&2Survivors left: &a%survivors% &8| &fTime: &c%time%"
+    assassin: "&fTarget: &c%target% &8| &cKnife: %knife_status%"
   spectator: "&7Spectator &8| &fAlive: &a%alive%"
 
 tablist:

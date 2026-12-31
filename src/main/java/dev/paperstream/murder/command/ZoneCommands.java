@@ -75,13 +75,26 @@ public final class ZoneCommands extends CommandGroup {
 
         list.add(SimpleSub.of("setbounds")
                 .permission("murder.admin")
-                .usage("/murder setbounds <arena>")
+                .usage("/murder setbounds <arena> [worldguard <region>]")
                 .topic("zones")
-                .tab((sender, args) -> args.length == 1 ? arenaNames() : List.of())
+                .tab((sender, args) -> switch (args.length) {
+                    case 1 -> arenaNames();
+                    case 2 -> List.of("worldguard");
+                    default -> List.of();
+                })
                 .run((sender, args) -> {
                     need(args, 1);
                     Arena arena = arena(sender, args[0]);
-                    Cuboid selection = selection(sender);
+                    Cuboid selection;
+                    if (args.length > 2 && "worldguard".equalsIgnoreCase(args[1])) {
+                        selection = plugin.regions().worldGuardRegion(player(sender).getWorld(), args[2]);
+                        if (selection == null) {
+                            plugin.msg().send(sender, "region-not-found", Ph.of("region", args[2]));
+                            return;
+                        }
+                    } else {
+                        selection = selection(sender);
+                    }
                     arena.bounds(selection);
                     plugin.arenas().save();
                     plugin.msg().send(sender, "bounds-set",
@@ -125,6 +138,9 @@ public final class ZoneCommands extends CommandGroup {
             throw CommandAbort.silent();
         }
         Cuboid selection = plugin.selections().selection(player.getUniqueId());
+        if (selection == null) {
+            selection = plugin.regions().worldEditSelection(player);
+        }
         if (selection == null) {
             plugin.msg().send(sender, "selection-missing");
             throw CommandAbort.silent();

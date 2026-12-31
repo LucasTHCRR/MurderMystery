@@ -65,7 +65,7 @@ public final class GameListener implements Listener {
             case Tags.KIND_BOW -> arena.pickupBow(player, item);
             case Tags.KIND_KNIFE -> {
                 GamePlayer participant = arena.participant(player.getUniqueId());
-                if (participant != null && participant.role() == dev.paperstream.murder.game.Role.MURDERER
+                if (participant != null && participant.role() != null && participant.role().isKiller()
                         && participant.alive()) {
                     item.remove();
                     player.getInventory().setItem(plugin.items().slot("knife", 0),
@@ -181,6 +181,20 @@ public final class GameListener implements Listener {
                 plugin.potions().buy(arena, player);
                 return;
             }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onLoot(org.bukkit.event.player.PlayerInteractAtEntityEvent event) {
+        Player player = event.getPlayer();
+        Arena arena = plugin.arenas().arenaOf(player);
+        if (arena == null || arena.state() != GameState.RUNNING
+                || event.getHand() != org.bukkit.inventory.EquipmentSlot.HAND) {
+            return;
+        }
+        if (plugin.corpses().loot(arena, arena.participant(player.getUniqueId()), player,
+                event.getRightClicked().getUniqueId())) {
+            event.setCancelled(true);
         }
     }
 

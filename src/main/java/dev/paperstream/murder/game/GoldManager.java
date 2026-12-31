@@ -78,10 +78,10 @@ public final class GoldManager {
         }
         Integer index = item.getPersistentDataContainer().get(Tags.GOLD_INDEX, PersistentDataType.INTEGER);
 
-        if (participant.goldBlocked()) {
+        if (participant.goldBlocked() || participant.role() == Role.INFECTED) {
             return true;
         }
-        if (participant.role() == Role.MURDERER
+        if (isMurderer(participant)
                 && !plugin.settings().getBoolean(arena, "gold.murderer-can-collect", true)) {
             return true;
         }
@@ -101,9 +101,18 @@ public final class GoldManager {
             respawn.put(index, Math.max(1, plugin.settings().getInt(arena, "gold.respawn-seconds", 20)));
         }
 
+        give(participant, player, 1);
+        return true;
+    }
+
+    private boolean isMurderer(GamePlayer participant) {
+        return participant.role() != null && participant.role().isKiller();
+    }
+
+    public void give(GamePlayer participant, Player player, int amount) {
         int needed = plugin.settings().getInt(arena, "gold.bow-at", 10);
         int before = participant.goldCollected();
-        int total = participant.addGold(1);
+        int total = participant.addGold(amount);
         plugin.stats().addGold(participant.uuid(), participant.goldCollected() - before);
         plugin.sounds().play(player, "gold-pickup");
         if (total < needed) {
@@ -118,14 +127,13 @@ public final class GoldManager {
             grantBow(participant, player);
         }
         syncItem(participant, player);
-        return true;
     }
 
     private boolean canBuyShots(GamePlayer participant) {
         if (participant.role() == Role.DETECTIVE) {
             return false;
         }
-        return participant.role() != Role.MURDERER
+        return !isMurderer(participant)
                 || plugin.settings().getBoolean(arena, "gold.murderer-gets-bow", true);
     }
 
@@ -133,7 +141,7 @@ public final class GoldManager {
         if (participant.role() == Role.DETECTIVE) {
             return;
         }
-        if (participant.role() == Role.MURDERER
+        if (isMurderer(participant)
                 && !plugin.settings().getBoolean(arena, "gold.murderer-gets-bow", true)) {
             return;
         }

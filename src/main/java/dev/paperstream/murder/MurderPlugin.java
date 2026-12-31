@@ -1,6 +1,7 @@
 package dev.paperstream.murder;
 
 import dev.paperstream.murder.cleanup.CleanupService;
+import dev.paperstream.murder.cleanup.WorldResetService;
 import dev.paperstream.murder.command.HelpService;
 import dev.paperstream.murder.command.MurderCommand;
 import dev.paperstream.murder.command.SetupWizard;
@@ -14,16 +15,20 @@ import dev.paperstream.murder.extras.potion.PotionManager;
 import dev.paperstream.murder.game.ArenaManager;
 import dev.paperstream.murder.game.ChatManager;
 import dev.paperstream.murder.game.CombatListener;
+import dev.paperstream.murder.game.Modes;
 import dev.paperstream.murder.game.ReconnectManager;
 import dev.paperstream.murder.game.RoleAssigner;
 import dev.paperstream.murder.game.VoteManager;
 import dev.paperstream.murder.gui.Menus;
 import dev.paperstream.murder.hook.AdvancedReplayService;
 import dev.paperstream.murder.hook.CorpseProviderRegistry;
+import dev.paperstream.murder.hook.EconomyHook;
 import dev.paperstream.murder.hook.HookManager;
+import dev.paperstream.murder.hook.RegionImport;
 import dev.paperstream.murder.hook.NoopReplayService;
 import dev.paperstream.murder.hook.NpcProviderRegistry;
 import dev.paperstream.murder.hook.ReplayService;
+import dev.paperstream.murder.listener.AutoJoinListener;
 import dev.paperstream.murder.listener.CommandBlockListener;
 import dev.paperstream.murder.listener.ConnectionListener;
 import dev.paperstream.murder.listener.DeathRuleListener;
@@ -33,6 +38,7 @@ import dev.paperstream.murder.listener.NpcListener;
 import dev.paperstream.murder.listener.SignListener;
 import dev.paperstream.murder.listener.SignManager;
 import dev.paperstream.murder.listener.WandListener;
+import dev.paperstream.murder.listener.WorldLoadListener;
 import dev.paperstream.murder.npc.NpcManager;
 import dev.paperstream.murder.region.SelectionManager;
 import dev.paperstream.murder.region.ZoneTicker;
@@ -78,6 +84,10 @@ public final class MurderPlugin extends JavaPlugin {
 
     private StatsManager stats;
     private RewardService rewards;
+    private EconomyHook economy;
+    private RegionImport regions;
+    private Modes modes;
+    private WorldResetService worldReset;
     private KaliManager kali;
     private PotionManager potions;
 
@@ -125,6 +135,10 @@ public final class MurderPlugin extends JavaPlugin {
 
         stats = new StatsManager(this);
         rewards = new RewardService(this);
+        economy = new EconomyHook(this);
+        regions = new RegionImport(this);
+        modes = new Modes(this);
+        worldReset = new WorldResetService(this);
         kali = new KaliManager(this);
         potions = new PotionManager(this);
 
@@ -143,6 +157,7 @@ public final class MurderPlugin extends JavaPlugin {
         // Provider erst nach allen anderen Plugins suchen, sonst wählt AUTO fälschlich INTERNAL
         getServer().getScheduler().runTask(this, this::lateSetup);
         startTicker();
+        new UpdateService(this, getFile()).start();
 
         getLogger().info("MurderMystery enabled - by LucasTHCR (dc.gg/paperstream)");
     }
@@ -192,6 +207,9 @@ public final class MurderPlugin extends JavaPlugin {
         manager.registerEvents(new NpcListener(this), this);
         manager.registerEvents(new MenuListener(), this);
         manager.registerEvents(chat, this);
+        manager.registerEvents(worldReset, this);
+        manager.registerEvents(new AutoJoinListener(this), this);
+        manager.registerEvents(new WorldLoadListener(this), this);
         manager.registerEvents(new dev.paperstream.murder.listener.KaliChatListener(this), this);
     }
 
@@ -201,11 +219,12 @@ public final class MurderPlugin extends JavaPlugin {
             try {
                 npcs.tick();
                 reconnect.tick();
+                replays().tick();
             } catch (Exception exception) {
                 getLogger().warning("Global ticker error: " + exception.getMessage());
             }
         }, 20L, 20L);
-        getServer().getScheduler().runTaskTimer(this, () -> stats.saveAsync(),
+        getServer().getScheduler().runTaskTimer(this, () -> stats.autosave(),
                 saveInterval * 20L, saveInterval * 20L);
     }
 
@@ -223,7 +242,7 @@ public final class MurderPlugin extends JavaPlugin {
         step("save the arenas", arenas, ArenaManager::save);
         step("save the NPCs", npcs, NpcManager::save);
         step("save the signs", signs, SignManager::save);
-        step("save the stats", stats, StatsManager::save);
+        step("save the stats", stats, StatsManager::close);
         getLogger().info("MurderMystery disabled.");
     }
 
@@ -353,6 +372,22 @@ public final class MurderPlugin extends JavaPlugin {
 
     public RewardService rewards() {
         return rewards;
+    }
+
+    public EconomyHook economy() {
+        return economy;
+    }
+
+    public RegionImport regions() {
+        return regions;
+    }
+
+    public Modes modes() {
+        return modes;
+    }
+
+    public WorldResetService worldReset() {
+        return worldReset;
     }
 
     public KaliManager kali() {

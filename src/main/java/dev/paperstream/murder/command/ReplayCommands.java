@@ -85,7 +85,7 @@ public final class ReplayCommands extends CommandGroup {
                 requireAdmin(sender);
                 need(args, 2);
                 Arena arena = arena(sender, args[1]);
-                String id = replays.startRecording(arena);
+                String id = arena.record();
                 if (id == null) {
                     plugin.msg().send(sender, "replay-recording-failed", Ph.of("reason", arena.name()));
                     return;
@@ -96,13 +96,14 @@ public final class ReplayCommands extends CommandGroup {
                 requireAdmin(sender);
                 need(args, 2);
                 Arena arena = arena(sender, args[1]);
-                if (arena.replayId() == null) {
+                String id = arena.replayId();
+                if (!arena.stopRecording(true)) {
                     plugin.msg().send(sender, "replay-not-found", Ph.of("id", "-"));
                     return;
                 }
-                replays.stopRecording(arena.replayId(), true);
+                ReplayService.ReplayInfo info = replays.info(id);
                 plugin.msg().send(sender, "replay-recording-stopped",
-                        Ph.of("id", arena.replayId(), "seconds", 0));
+                        Ph.of("id", id, "seconds", info == null ? 0 : info.durationSeconds()));
             }
             case "delete" -> {
                 requireAdmin(sender);
@@ -135,7 +136,8 @@ public final class ReplayCommands extends CommandGroup {
         // Ein Replay während der Runde würde den Murderer verraten
 
         Arena arena = plugin.arenas().arenaOf(player);
-        if (arena != null && arena.state() != GameState.WAITING) {
+        if (arena != null && arena.state() != GameState.WAITING
+                && !plugin.settings().getBoolean(arena, "replay.allow-during-round", false)) {
             plugin.msg().send(player, "replay-blocked-ingame");
             return;
         }
@@ -147,6 +149,11 @@ public final class ReplayCommands extends CommandGroup {
         if (!info.players().contains(player.getUniqueId())
                 && !player.hasPermission("murder.replay.others")) {
             plugin.msg().send(player, "replay-no-access");
+            return;
+        }
+        int limit = plugin.settings().getInt(null, "replay.max-viewers", 10);
+        if (limit > 0 && plugin.replays().viewers() >= limit) {
+            plugin.msg().send(player, "replay-full");
             return;
         }
         plugin.msg().send(player, "replay-loading");

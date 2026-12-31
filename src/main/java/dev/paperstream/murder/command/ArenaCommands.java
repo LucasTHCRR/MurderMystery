@@ -19,7 +19,7 @@ public final class ArenaCommands extends CommandGroup {
 
     private static final List<String> OPTIONS = List.of(
             "minplayers", "maxplayers", "time", "countdown", "displayname",
-            "author", "icon", "goldrespawn", "murderers", "detectives");
+            "author", "icon", "goldrespawn", "murderers", "detectives", "mode");
 
     public ArenaCommands(MurderPlugin plugin) {
         super(plugin);
@@ -186,7 +186,9 @@ public final class ArenaCommands extends CommandGroup {
                 .tab((sender, args) -> switch (args.length) {
                     case 1 -> arenaNames();
                     case 2 -> OPTIONS;
-                    case 3 -> List.of("4", "8", "12", "16");
+                    case 3 -> "mode".equalsIgnoreCase(args[1])
+                            ? List.of("classic", "double-up", "infection", "assassins")
+                            : List.of("4", "8", "12", "16");
                     default -> List.of();
                 })
                 .run(this::set));
@@ -243,6 +245,13 @@ public final class ArenaCommands extends CommandGroup {
         plugin.msg().send(sender, "teleported", Ph.of("target", what));
     }
 
+    private void override(Arena arena, String path, Object value) {
+        var overrides = arena.overrides() != null ? arena.overrides()
+                : plugin.configs().arenas().createSection("arenas." + arena.name() + ".overrides");
+        overrides.set(path, value);
+        arena.overrides(overrides);
+    }
+
     private void set(CommandSender sender, String[] args) {
         need(args, 2);
         Arena arena = arena(sender, args[0]);
@@ -259,11 +268,15 @@ public final class ArenaCommands extends CommandGroup {
             case "author" -> arena.author(value);
             case "murderers" -> arena.forcedMurderers(MurderCommand.number(plugin, sender, value));
             case "detectives" -> arena.forcedDetectives(MurderCommand.number(plugin, sender, value));
-            case "goldrespawn" -> {
-                var overrides = arena.overrides() != null ? arena.overrides()
-                        : plugin.configs().arenas().createSection("arenas." + arena.name() + ".overrides");
-                overrides.set("gold.respawn-seconds", MurderCommand.number(plugin, sender, value));
-                arena.overrides(overrides);
+            case "goldrespawn" -> override(arena, "gold.respawn-seconds", MurderCommand.number(plugin, sender, value));
+            case "mode" -> {
+                dev.paperstream.murder.game.GameType type = dev.paperstream.murder.game.GameType.parse(value);
+                if (type == null) {
+                    plugin.msg().send(sender, "mode-unknown",
+                            Ph.of("modes", dev.paperstream.murder.game.GameType.names()));
+                    return;
+                }
+                override(arena, "game-mode", type.name());
             }
             case "icon" -> {
                 Player player = player(sender);

@@ -25,10 +25,11 @@ public final class PlayerStats {
     private long playtimeSeconds;
     private int coins;
     private int level;
+    private int xp = -1;
     private boolean scoreboardHidden;
     private final List<String> owned = new ArrayList<>();
     private final Map<String, String> equipped = new HashMap<>();
-    private boolean dirty;
+    private volatile boolean dirty;
 
     public PlayerStats(UUID uuid, String name) {
         this.uuid = uuid;
@@ -50,6 +51,7 @@ public final class PlayerStats {
         stats.playtimeSeconds = section.getLong("playtime-seconds");
         stats.coins = section.getInt("coins");
         stats.level = section.getInt("level");
+        stats.xp = section.getInt("xp", -1);
         stats.scoreboardHidden = section.getBoolean("scoreboard-hidden", false);
         stats.owned.addAll(section.getStringList("cosmetics.owned"));
         ConfigurationSection equippedSection = section.getConfigurationSection("cosmetics.equipped");
@@ -76,6 +78,7 @@ public final class PlayerStats {
         section.set("playtime-seconds", playtimeSeconds);
         section.set("coins", coins);
         section.set("level", level);
+        section.set("xp", xp);
         section.set("scoreboard-hidden", scoreboardHidden);
         section.set("cosmetics.owned", owned);
         section.set("cosmetics.equipped", null);
@@ -94,7 +97,13 @@ public final class PlayerStats {
     }
 
     public void name(String name) {
-        this.name = name;
+        if (!name.equals(this.name)) {
+            this.name = name;
+            dirty = true;
+        }
+    }
+
+    public void markDirty() {
         dirty = true;
     }
 
@@ -144,7 +153,7 @@ public final class PlayerStats {
 
     public void addRoleWin(String role) {
         switch (role) {
-            case "MURDERER" -> murdererWins++;
+            case "MURDERER", "INFECTED", "ASSASSIN" -> murdererWins++;
             case "DETECTIVE" -> detectiveWins++;
             default -> innocentWins++;
         }
@@ -209,6 +218,15 @@ public final class PlayerStats {
         return level;
     }
 
+    public int xp() {
+        return xp;
+    }
+
+    public void xp(int xp) {
+        this.xp = xp;
+        touch();
+    }
+
     public void level(int level) {
         this.level = level;
         touch();
@@ -262,6 +280,7 @@ public final class PlayerStats {
             case "games" -> games;
             case "coins" -> coins;
             case "level" -> level;
+            case "xp" -> Math.max(0, xp);
             case "gold" -> goldCollected;
             case "heroes" -> heroes;
             default -> wins;
